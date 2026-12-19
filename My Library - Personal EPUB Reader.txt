@@ -1,0 +1,4143 @@
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import {
+  BookOpen,
+  Library,
+  LayoutDashboard,
+  FolderKanban,
+  Settings,
+  Upload,
+  Search,
+  Grid,
+  List,
+  Plus,
+  Trash2,
+  Edit3,
+  Bookmark,
+  BookmarkCheck,
+  Highlighter,
+  ChevronLeft,
+  ChevronRight,
+  Menu,
+  X,
+  Maximize2,
+  Minimize2,
+  Type,
+  Sun,
+  Moon,
+  Coffee,
+  Clock,
+  Flame,
+  CheckCircle2,
+  BookMarked,
+  SlidersHorizontal,
+  Download,
+  RotateCcw,
+  Copy,
+  MessageSquare,
+  FileText,
+  Sparkles,
+  AlertCircle,
+  Check,
+  ArrowLeft,
+  PanelLeftClose,
+  PanelLeftOpen,
+  MoreVertical,
+  FolderPlus,
+  Layers,
+  AlignLeft,
+  AlignJustify,
+  Columns,
+  Square,
+  ScrollText,
+  BookCopy
+} from 'lucide-react';
+
+// ============================================================================
+// 1. CONSTANTS, FONTS & DEFAULT PREFERENCES
+// ============================================================================
+
+const FONT_FAMILIES = [
+  { id: 'literata', name: 'Bookerly (Literata)', css: "'Literata', Georgia, serif", category: 'serif' },
+  { id: 'georgia', name: 'Georgia', css: "Georgia, 'Times New Roman', serif", category: 'serif' },
+  { id: 'palatino', name: 'Palatino', css: "'Palatino Linotype', 'Book Antiqua', Palatino, serif", category: 'serif' },
+  { id: 'baskerville', name: 'Baskerville', css: "'Libre Baskerville', Baskerville, Georgia, serif", category: 'serif' },
+  { id: 'garamond', name: 'Garamond', css: "'EB Garamond', Garamond, Georgia, serif", category: 'serif' },
+  { id: 'times', name: 'Times New Roman', css: "'Times New Roman', Times, serif", category: 'serif' },
+  { id: 'arial', name: 'Arial', css: "Arial, Helvetica, sans-serif", category: 'sans' },
+  { id: 'opensans', name: 'Open Sans', css: "'Open Sans', -apple-system, sans-serif", category: 'sans' },
+  { id: 'system', name: 'System Sans', css: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif", category: 'sans' },
+];
+
+const THEMES = {
+  light: {
+    id: 'light',
+    name: 'Light',
+    bg: '#FFFFFF',
+    text: '#1C1B19',
+    muted: '#6B6862',
+    surface: '#F7F6F3',
+    border: '#E8E6E1',
+  },
+  sepia: {
+    id: 'sepia',
+    name: 'Sepia',
+    bg: '#F4ECD8',
+    text: '#3B2F23',
+    muted: '#7A6855',
+    surface: '#EBE1C8',
+    border: '#DDD0B3',
+  },
+  dark: {
+    id: 'dark',
+    name: 'Dark',
+    bg: '#141413',
+    text: '#D9D6CE',
+    muted: '#8C8981',
+    surface: '#1E1E1C',
+    border: '#2C2B28',
+  },
+  custom: {
+    id: 'custom',
+    name: 'Custom',
+    bg: '#FAF9F5',
+    text: '#222222',
+    muted: '#666666',
+    surface: '#F0EFEA',
+    border: '#E0DFD9',
+  },
+};
+
+const HIGHLIGHT_COLORS = [
+  { id: 'yellow', label: 'Yellow', bg: 'rgba(253, 224, 71, 0.45)', border: '#EAB308', swatch: '#FDE047' },
+  { id: 'green', label: 'Green', bg: 'rgba(134, 239, 172, 0.42)', border: '#22C55E', swatch: '#86EFAC' },
+  { id: 'blue', label: 'Blue', bg: 'rgba(147, 197, 253, 0.45)', border: '#3B82F6', swatch: '#93C5FD' },
+  { id: 'pink', label: 'Pink', bg: 'rgba(249, 168, 212, 0.45)', border: '#EC4899', swatch: '#F9A8D4' },
+];
+
+const DEFAULT_SETTINGS = {
+  fontFamily: 'literata',
+  fontSize: 19,
+  fontWeight: 400,
+  lineHeight: 1.65,
+  paragraphSpacing: 0.9,
+  textAlign: 'left',
+  pageMargin: 40,
+  columnWidth: 720,
+  pageZoom: 100,
+  pageLayout: 'single', // 'single' | 'double'
+  navigationMode: 'paginated', // 'paginated' | 'scroll'
+  theme: 'light', // 'light' | 'sepia' | 'dark' | 'custom'
+  customBg: '#FAF9F5',
+  customText: '#1F1E1C',
+  sidebarCollapsed: false,
+  autoSavePosition: true,
+};
+
+// ============================================================================
+// 2. INDEXEDDB PERSISTENCE LAYER (MyLibraryDB)
+// ============================================================================
+
+class MyLibraryDB {
+  constructor() {
+    this.dbName = 'MyLibraryDB_v1';
+    this.version = 1;
+    this.db = null;
+  }
+
+  async open() {
+    if (this.db) return this.db;
+    return new Promise((resolve, reject) => {
+      const request = indexedDB.open(this.dbName, this.version);
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        this.db = request.result;
+        resolve(this.db);
+      };
+      request.onupgradeneeded = (event) => {
+        const db = event.target.result;
+        if (!db.objectStoreNames.contains('books')) {
+          db.createObjectStore('books', { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains('bookFiles')) {
+          db.createObjectStore('bookFiles', { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains('bookmarks')) {
+          const store = db.createObjectStore('bookmarks', { keyPath: 'id' });
+          store.createIndex('bookId', 'bookId', { unique: false });
+        }
+        if (!db.objectStoreNames.contains('highlights')) {
+          const store = db.createObjectStore('highlights', { keyPath: 'id' });
+          store.createIndex('bookId', 'bookId', { unique: false });
+        }
+        if (!db.objectStoreNames.contains('collections')) {
+          db.createObjectStore('collections', { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains('dailyStats')) {
+          db.createObjectStore('dailyStats', { keyPath: 'date' });
+        }
+        if (!db.objectStoreNames.contains('settings')) {
+          db.createObjectStore('settings', { keyPath: 'key' });
+        }
+      };
+    });
+  }
+
+  async getAll(storeName) {
+    const db = await this.open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(storeName, 'readonly');
+      const req = tx.objectStore(storeName).getAll();
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async get(storeName, key) {
+    const db = await this.open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(storeName, 'readonly');
+      const req = tx.objectStore(storeName).get(key);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async put(storeName, value) {
+    const db = await this.open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(storeName, 'readwrite');
+      const req = tx.objectStore(storeName).put(value);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async delete(storeName, key) {
+    const db = await this.open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(storeName, 'readwrite');
+      const req = tx.objectStore(storeName).delete(key);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async getByIndex(storeName, indexName, value) {
+    const db = await this.open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(storeName, 'readonly');
+      const store = tx.objectStore(storeName);
+      const index = store.index(indexName);
+      const req = index.getAll(value);
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = () => reject(req.error);
+    });
+  }
+}
+
+const db = new MyLibraryDB();
+
+// ============================================================================
+// 3. UTILITIES: JSZIP LOADER, HASHING, DATE & FORMAT HELPERS
+// ============================================================================
+
+let jsZipPromise = null;
+function ensureJSZip() {
+  if (window.JSZip) return Promise.resolve(window.JSZip);
+  if (jsZipPromise) return jsZipPromise;
+  jsZipPromise = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';
+    script.async = true;
+    script.onload = () => {
+      if (window.JSZip) resolve(window.JSZip);
+      else reject(new Error('JSZip loaded but window.JSZip is undefined.'));
+    };
+    script.onerror = () => reject(new Error('Failed to load JSZip library. Please check your internet connection.'));
+    document.head.appendChild(script);
+  });
+  return jsZipPromise;
+}
+
+async function sha256ArrayBuffer(buffer) {
+  try {
+    if (window.crypto && window.crypto.subtle) {
+      const hashBuffer = await window.crypto.subtle.digest('SHA-256', buffer);
+      return Array.from(new Uint8Array(hashBuffer))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    }
+  } catch (e) {
+    // Fallback below if SubtleCrypto is unavailable
+  }
+  // Lightweight deterministic fallback hash
+  const bytes = new Uint8Array(buffer);
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < bytes.length; i += Math.max(1, Math.floor(bytes.length / 4096))) {
+    h1 = Math.imul(h1 ^ bytes[i], 2654435761);
+    h2 = Math.imul(h2 ^ bytes[i], 1597334677);
+  }
+  return `${(h1 >>> 0).toString(16)}-${(h2 >>> 0).toString(16)}-${bytes.length}`;
+}
+
+function generateId(prefix = 'id') {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+}
+
+function getTodayKey() {
+  const d = new Date();
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function formatDuration(totalSeconds) {
+  if (!totalSeconds || totalSeconds < 60) {
+    return totalSeconds ? `${Math.max(1, Math.round(totalSeconds / 60))}m` : '0m';
+  }
+  const hrs = Math.floor(totalSeconds / 3600);
+  const mins = Math.round((totalSeconds % 3600) / 60);
+  if (hrs === 0) return `${mins}m`;
+  if (mins === 0) return `${hrs}h`;
+  return `${hrs}h ${mins}m`;
+}
+
+function computeStreak(dailyStats) {
+  const activeDates = new Set(
+    dailyStats.filter((s) => (s.secondsRead || 0) >= 15).map((s) => s.date)
+  );
+  if (activeDates.size === 0) return 0;
+
+  let streak = 0;
+  const cursor = new Date();
+  const todayKey = getTodayKey();
+  if (!activeDates.has(todayKey)) {
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  while (true) {
+    const key = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, '0')}-${String(
+      cursor.getDate()
+    ).padStart(2, '0')}`;
+    if (activeDates.has(key)) {
+      streak++;
+      cursor.setDate(cursor.getDate() - 1);
+    } else {
+      break;
+    }
+  }
+  return streak;
+}
+
+function resolveRelativePath(baseDir, relPath) {
+  if (!relPath) return '';
+  if (relPath.startsWith('http://') || relPath.startsWith('https://') || relPath.startsWith('data:')) {
+    return relPath;
+  }
+  const cleanRel = relPath.split('#')[0].split('?')[0];
+  const baseParts = baseDir ? baseDir.split('/').filter(Boolean) : [];
+  const relParts = cleanRel.split('/');
+  const stack = [...baseParts];
+  for (const part of relParts) {
+    if (part === '.' || part === '') continue;
+    if (part === '..') stack.pop();
+    else stack.push(part);
+  }
+  return stack.join('/');
+}
+
+function getDirName(path) {
+  const idx = path.lastIndexOf('/');
+  return idx === -1 ? '' : path.slice(0, idx);
+}
+
+function getMimeType(path) {
+  const ext = (path.split('.').pop() || '').toLowerCase();
+  const map = {
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    png: 'image/png',
+    gif: 'image/gif',
+    webp: 'image/webp',
+    svg: 'image/svg+xml',
+  };
+  return map[ext] || 'application/octet-stream';
+}
+
+// ============================================================================
+// 4. REAL CLIENT-SIDE EPUB PARSER
+// ============================================================================
+
+async function parseEpub(arrayBuffer) {
+  const JSZip = await ensureJSZip();
+  let zip;
+  try {
+    zip = await JSZip.loadAsync(arrayBuffer);
+  } catch (err) {
+    throw new Error('This file is not a valid EPUB archive or is corrupted.');
+  }
+
+  // Check for DRM encryption
+  const encryptionFile = zip.file('META-INF/encryption.xml');
+  if (encryptionFile) {
+    const encText = await encryptionFile.async('text');
+    if (encText.includes('EncryptedData') && !encText.includes('http://www.idpf.org/2008/embedding')) {
+      throw new Error('This EPUB appears to be DRM-protected and cannot be opened.');
+    }
+  }
+
+  // 1. Parse META-INF/container.xml
+  const containerFile = zip.file('META-INF/container.xml');
+  if (!containerFile) {
+    throw new Error('Invalid EPUB: Missing META-INF/container.xml.');
+  }
+  const containerXml = await containerFile.async('text');
+  const parser = new DOMParser();
+  const containerDoc = parser.parseFromString(containerXml, 'application/xml');
+  const rootfileEl = containerDoc.querySelector('rootfile');
+  const opfPath = rootfileEl?.getAttribute('full-path');
+  if (!opfPath) {
+    throw new Error('Invalid EPUB: Could not locate OPF package path.');
+  }
+
+  const opfFile = zip.file(opfPath);
+  if (!opfFile) {
+    throw new Error(`Invalid EPUB: OPF file "${opfPath}" not found in archive.`);
+  }
+  const opfDir = getDirName(opfPath);
+  const opfXml = await opfFile.async('text');
+  const opfDoc = parser.parseFromString(opfXml, 'application/xml');
+
+  // 2. Extract Metadata
+  const getMetaText = (tag) => {
+    const el =
+      opfDoc.getElementsByTagNameNS('*', tag)[0] ||
+      opfDoc.querySelector(tag);
+    return el?.textContent?.trim() || '';
+  };
+
+  const title = getMetaText('title') || 'Untitled Book';
+  const author = getMetaText('creator') || 'Unknown Author';
+
+  // 3. Parse Manifest
+  const manifest = {};
+  const manifestItems = Array.from(opfDoc.querySelectorAll('manifest > item'));
+  let navItem = null;
+  let ncxItem = null;
+  let coverItem = null;
+
+  const coverMeta = Array.from(opfDoc.querySelectorAll('metadata meta')).find(
+    (m) => m.getAttribute('name') === 'cover'
+  );
+  const coverMetaId = coverMeta?.getAttribute('content');
+
+  for (const item of manifestItems) {
+    const id = item.getAttribute('id');
+    const href = item.getAttribute('href');
+    const mediaType = item.getAttribute('media-type') || '';
+    const properties = item.getAttribute('properties') || '';
+    const fullPath = resolveRelativePath(opfDir, decodeURIComponent(href || ''));
+
+    manifest[id] = { id, href, fullPath, mediaType, properties };
+
+    if (properties.split(/\s+/).includes('nav')) navItem = manifest[id];
+    if (mediaType === 'application/x-dtbncx+xml') ncxItem = manifest[id];
+    if (properties.split(/\s+/).includes('cover-image') || (coverMetaId && id === coverMetaId)) {
+      coverItem = manifest[id];
+    }
+  }
+
+  // Fallback cover detection if coverMetaId wasn't found
+  if (!coverItem) {
+    coverItem = Object.values(manifest).find(
+      (item) =>
+        item.mediaType.startsWith('image/') &&
+        (item.id.toLowerCase().includes('cover') || item.href.toLowerCase().includes('cover'))
+    );
+  }
+
+  let coverUrl = null;
+  if (coverItem) {
+    const coverZipFile = zip.file(coverItem.fullPath);
+    if (coverZipFile) {
+      const base64 = await coverZipFile.async('base64');
+      coverUrl = `data:${coverItem.mediaType || getMimeType(coverItem.fullPath)};base64,${base64}`;
+    }
+  }
+
+  // 4. Parse Table of Contents (EPUB 3 nav.xhtml OR EPUB 2 toc.ncx)
+  const tocMap = new Map(); // fullPath -> title
+  const tocEntries = [];
+
+  if (navItem) {
+    const navFile = zip.file(navItem.fullPath);
+    if (navFile) {
+      const navHtml = await navFile.async('text');
+      const navDoc = parser.parseFromString(navHtml, 'text/html');
+      const navEl =
+        navDoc.querySelector('nav[epub\\:type="toc"]') ||
+        navDoc.querySelector('nav[role="doc-toc"]') ||
+        navDoc.querySelector('nav');
+      if (navEl) {
+        const navDir = getDirName(navItem.fullPath);
+        const links = Array.from(navEl.querySelectorAll('a[href]'));
+        for (const a of links) {
+          const href = a.getAttribute('href');
+          const label = a.textContent.trim();
+          const resolved = resolveRelativePath(navDir, decodeURIComponent(href));
+          if (label && resolved) {
+            if (!tocMap.has(resolved)) tocMap.set(resolved, label);
+            tocEntries.push({ title: label, fullPath: resolved });
+          }
+        }
+      }
+    }
+  } else if (ncxItem) {
+    const ncxFile = zip.file(ncxItem.fullPath);
+    if (ncxFile) {
+      const ncxXml = await ncxFile.async('text');
+      const ncxDoc = parser.parseFromString(ncxXml, 'application/xml');
+      const ncxDir = getDirName(ncxItem.fullPath);
+      const navPoints = Array.from(ncxDoc.querySelectorAll('navPoint'));
+      for (const np of navPoints) {
+        const label = np.querySelector('navLabel > text')?.textContent?.trim();
+        const src = np.querySelector('content')?.getAttribute('src');
+        if (label && src) {
+          const resolved = resolveRelativePath(ncxDir, decodeURIComponent(src));
+          if (!tocMap.has(resolved)) tocMap.set(resolved, label);
+          tocEntries.push({ title: label, fullPath: resolved });
+        }
+      }
+    }
+  }
+
+  // 5. Parse Spine & Render Chapters
+  const spineRefs = Array.from(opfDoc.querySelectorAll('spine > itemref'));
+  if (spineRefs.length === 0) {
+    throw new Error('Invalid EPUB: No readable chapters found in spine.');
+  }
+
+  // Cache for embedded images -> data URLs
+  const imageCache = new Map();
+  async function getImageDataUrl(fullPath) {
+    if (imageCache.has(fullPath)) return imageCache.get(fullPath);
+    const file = zip.file(fullPath);
+    if (!file) return null;
+    const base64 = await file.async('base64');
+    const dataUrl = `data:${getMimeType(fullPath)};base64,${base64}`;
+    imageCache.set(fullPath, dataUrl);
+    return dataUrl;
+  }
+
+  const chapters = [];
+  let totalWords = 0;
+
+  for (let i = 0; i < spineRefs.length; i++) {
+    const idref = spineRefs[i].getAttribute('idref');
+    const item = manifest[idref];
+    if (!item) continue;
+
+    const chapterFile = zip.file(item.fullPath);
+    if (!chapterFile) continue;
+
+    const rawHtml = await chapterFile.async('text');
+    const chapterDir = getDirName(item.fullPath);
+    const doc = parser.parseFromString(rawHtml, 'text/html');
+
+    // Remove scripts and unsafe elements
+    doc.querySelectorAll('script, style, link, meta, title').forEach((el) => el.remove());
+
+    // Resolve images to inline data URLs
+    const imgs = Array.from(doc.querySelectorAll('img, image'));
+    for (const img of imgs) {
+      const srcAttr = img.getAttribute('src') || img.getAttribute('xlink:href') || img.getAttribute('href');
+      if (srcAttr && !srcAttr.startsWith('data:') && !srcAttr.startsWith('http')) {
+        const resolvedImg = resolveRelativePath(chapterDir, decodeURIComponent(srcAttr));
+        const dataUrl = await getImageDataUrl(resolvedImg);
+        if (dataUrl) {
+          if (img.tagName.toLowerCase() === 'img') {
+            img.setAttribute('src', dataUrl);
+          } else {
+            img.setAttribute('href', dataUrl);
+          }
+        }
+      }
+    }
+
+    // Rewrite internal links
+    const links = Array.from(doc.querySelectorAll('a[href]'));
+    for (const a of links) {
+      const href = a.getAttribute('href');
+      if (href && !href.startsWith('http://') && !href.startsWith('https://') && !href.startsWith('mailto:')) {
+        const resolvedLink = resolveRelativePath(chapterDir, decodeURIComponent(href));
+        a.setAttribute('data-epub-href', resolvedLink);
+        a.setAttribute('href', '#');
+      } else if (href) {
+        a.setAttribute('target', '_blank');
+        a.setAttribute('rel', 'noopener noreferrer');
+      }
+    }
+
+    const bodyHtml = doc.body ? doc.body.innerHTML.trim() : rawHtml;
+    const plainText = (doc.body ? doc.body.textContent : '').replace(/\s+/g, ' ').trim();
+    const wordCount = plainText ? plainText.split(/\s+/).length : 0;
+    totalWords += wordCount;
+
+    // Determine chapter title
+    const headingEl = doc.body?.querySelector('h1, h2, h3');
+    const chapterTitle =
+      tocMap.get(item.fullPath) ||
+      headingEl?.textContent?.trim() ||
+      `Chapter ${chapters.length + 1}`;
+
+    chapters.push({
+      index: chapters.length,
+      href: item.fullPath,
+      title: chapterTitle,
+      html: bodyHtml,
+      plainText,
+      wordCount,
+    });
+  }
+
+  if (chapters.length === 0) {
+    throw new Error('Could not extract any readable chapters from this EPUB.');
+  }
+
+  // Build final TOC mapped to chapter indices
+  const toc = tocEntries
+    .map((entry) => {
+      const match = chapters.find((ch) => ch.href === entry.fullPath);
+      return match ? { title: entry.title, chapterIndex: match.index } : null;
+    })
+    .filter(Boolean);
+
+  const finalToc =
+    toc.length > 0
+      ? toc
+      : chapters.map((ch) => ({ title: ch.title, chapterIndex: ch.index }));
+
+  return {
+    title,
+    author,
+    coverUrl,
+    chapters,
+    toc: finalToc,
+    totalWords,
+  };
+}
+
+// ============================================================================
+// 5. REAL IN-MEMORY SAMPLE EPUB GENERATOR (5-Chapter Stoic Philosophy Edition)
+// ============================================================================
+
+async function generateSampleEpubArrayBuffer() {
+  const JSZip = await ensureJSZip();
+  const zip = new JSZip();
+
+  zip.file('mimetype', 'application/epub+zip', { compression: 'STORE' });
+
+  zip.file(
+    'META-INF/container.xml',
+    `<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>`
+  );
+
+  const chapters = [
+    {
+      id: 'ch1',
+      file: 'chapter1.xhtml',
+      title: 'I. On Quiet Attention and the Morning Hour',
+      body: `
+        <h1>I. On Quiet Attention and the Morning Hour</h1>
+        <p>When morning breaks and reluctance weighs upon the limbs, remind yourself that you were made for the work of a human being. The sun rises without complaint, the river keeps its course, and the mind finds its truest dignity not in comfort, but in purposeful attention.</p>
+        <blockquote>"The quality of your life is shaped by the quality of your thoughts, and the steadiness with which you guard the gate of the mind."</blockquote>
+        <p>Before the noise of the day arrives, take a brief inventory of what belongs to you and what does not. Your judgments, your intentions, your patience, and your willingness to act with fairness—these are entirely yours. The opinions of strangers, the weather, and the delays of circumstance belong to the wider world.</p>
+        <p>To confuse the two is the root of restlessness. To separate them clearly is the beginning of calm. Walk into the day expecting friction, not with cynicism, but with the quiet preparedness of a craftsman who knows the grain of the wood before lifting the plane.</p>
+        <ul>
+          <li>Begin with clarity: name what matters most today.</li>
+          <li>Meet interruption with composure rather than haste.</li>
+          <li>Measure success by the integrity of your effort, not applause.</li>
+        </ul>
+      `,
+    },
+    {
+      id: 'ch2',
+      file: 'chapter2.xhtml',
+      title: 'II. The Citadel Within',
+      body: `
+        <h1>II. The Citadel Within</h1>
+        <p>People seek retreats in the mountains, by the sea, or in distant quiet valleys. Yet there is no retreat more peaceful or more readily accessible than the stillness of one's own mind, whenever it has been ordered by simple, honest principles.</p>
+        <p>You do not need a journey across provinces to renew yourself. A single breath, a pause before speaking, and a return to first principles can restore balance in the middle of a crowded room. Look at each event stripped of exaggeration: see it plainly, as it is, without the drama that fear or vanity adds to it.</p>
+        <blockquote>"Remove the judgment that you have been harmed, and the sense of harm disappears with it."</blockquote>
+        <p>When we inspect our anxieties closely, most of them dissolve into shadows cast by anticipation. We suffer more often in imagination than in reality. Anchor yourself in the present hour—it is the only moment that actually asks anything of you, and it is always bearable.</p>
+      `,
+    },
+    {
+      id: 'ch3',
+      file: 'chapter3.xhtml',
+      title: 'III. On Impermanence and Gratitude',
+      body: `
+        <h1>III. On Impermanence and Gratitude</h1>
+        <p>Everything we hold is lent to us for a season. Seasons turn, leaves fall, and the conversations we cherish become memories before we notice their passing. Rather than darkening the present, this truth illuminates it.</p>
+        <p>When you understand that an afternoon of quiet reading, a shared meal, or a clear autumn sky will not repeat itself in the exact same way, gratitude ceases to be an obligation and becomes a natural response. Pay attention to ordinary things while they are still within reach.</p>
+        <p>Do not postpone living until every circumstance is arranged to your liking. The obstacle in front of you is not a detour from the path; it is the very material from which character is forged. Turn resistance into fuel, and uncertainty into an invitation to learn.</p>
+      `,
+    },
+    {
+      id: 'ch4',
+      file: 'chapter4.xhtml',
+      title: 'IV. Fellowship and the Common Good',
+      body: `
+        <h1>IV. Fellowship and the Common Good</h1>
+        <p>We are made for cooperation, like two hands working together or two eyes sharing a single field of vision. To act against one another out of pride or impatience is to work against our own nature.</p>
+        <p>When someone speaks harshly or acts without care, pause before answering in kind. Often, people err not out of deliberate malice, but out of confusion, fatigue, or fear. If you can clarify their view with kindness, do so; if not, preserve your own steadiness and refuse to mirror their agitation.</p>
+        <blockquote>"What brings no benefit to the hive brings no lasting benefit to the bee."</blockquote>
+        <p>Small acts of reliability—keeping a promise, listening without interrupting, finishing a task cleanly—quietly strengthen the entire community around you. Greatness rarely announces itself; it is built from ordinary fidelity repeated day after day.</p>
+      `,
+    },
+    {
+      id: 'ch5',
+      file: 'chapter5.xhtml',
+      title: 'V. Evening Reflection and Simplicity',
+      body: `
+        <h1>V. Evening Reflection and Simplicity</h1>
+        <p>At the close of the day, set aside the ledger of grievances and ask three simple questions: What did I do well today? Where did I fall short of my own standards? What can I refine tomorrow?</p>
+        <p>Ask these questions not as a harsh judge, but as a patient teacher guiding a student. Perfection is not the aim; steady direction is. Trim away the unnecessary—excess speech, needless worry, and habits that scatter your focus.</p>
+        <p>Simplicity is not deprivation. It is the art of clearing away the trivial so that what is essential—thoughtful work, genuine connection, and unhurried reflection—has room to breathe. Rest well, knowing that today's effort was enough.</p>
+      `,
+    },
+  ];
+
+  // Add chapter XHTML files
+  for (const ch of chapters) {
+    zip.file(
+      `OEBPS/${ch.file}`,
+      `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en">
+<head>
+  <title>${ch.title}</title>
+</head>
+<body>
+  ${ch.body}
+</body>
+</html>`
+    );
+  }
+
+  // Add EPUB 3 nav.xhtml
+  zip.file(
+    'OEBPS/nav.xhtml',
+    `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="en">
+<head><title>Table of Contents</title></head>
+<body>
+  <nav epub:type="toc" id="toc">
+    <h1>Contents</h1>
+    <ol>
+      ${chapters.map((ch) => `<li><a href="${ch.file}">${ch.title}</a></li>`).join('\n      ')}
+    </ol>
+  </nav>
+</body>
+</html>`
+  );
+
+  // Add OPF package
+  zip.file(
+    'OEBPS/content.opf',
+    `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="pub-id">urn:uuid:my-library-sample-meditations-001</dc:identifier>
+    <dc:title>Meditations: Reflections on Stillness</dc:title>
+    <dc:creator>Marcus Aurelius (Modern Edition)</dc:creator>
+    <dc:language>en</dc:language>
+  </metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    ${chapters
+      .map((ch) => `<item id="${ch.id}" href="${ch.file}" media-type="application/xhtml+xml"/>`)
+      .join('\n    ')}
+  </manifest>
+  <spine>
+    ${chapters.map((ch) => `<itemref idref="${ch.id}"/>`).join('\n    ')}
+  </spine>
+</package>`
+  );
+
+  return zip.generateAsync({ type: 'arraybuffer' });
+}
+
+// ============================================================================
+// 6. MINIMALIST FALLBACK BOOK COVER COMPONENT
+// ============================================================================
+
+const COVER_PALETTES = [
+  { bg: '#2C3E35', spine: '#1E2B24', text: '#F2EFE9', accent: '#B8C4BC' },
+  { bg: '#2E3440', spine: '#222730', text: '#ECEFF4', accent: '#A3B1C6' },
+  { bg: '#4A3728', spine: '#36271C', text: '#F5EFE6', accent: '#C8B6A6' },
+  { bg: '#3B2F3D', spine: '#2B212D', text: '#F4EEF5', accent: '#C2B0C5' },
+  { bg: '#1F2933', spine: '#141B22', text: '#F0F4F8', accent: '#9FB3C8' },
+  { bg: '#3E3A35', spine: '#2D2A26', text: '#F4F1EA', accent: '#BEB7AC' },
+];
+
+function BookCover({ book, className = 'w-full aspect-[2/3]', size = 'md' }) {
+  const paletteIndex = useMemo(() => {
+    const str = (book.title || '') + (book.author || '');
+    let hash = 0;
+    for (let i = 0; i < str.length; i++) hash = str.charCodeAt(i) + ((hash << 5) - hash);
+    return Math.abs(hash) % COVER_PALETTES.length;
+  }, [book.title, book.author]);
+
+  const palette = COVER_PALETTES[paletteIndex];
+
+  if (book.coverUrl) {
+    return (
+      <div className={`relative overflow-hidden rounded-md bg-stone-200 shadow-sm ${className}`}>
+        <img
+          src={book.coverUrl}
+          alt={book.title}
+          className="h-full w-full object-cover"
+          loading="lazy"
+        />
+        <div className="pointer-events-none absolute inset-y-0 left-0 w-2 bg-gradient-to-r from-black/20 to-transparent" />
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`relative flex flex-col justify-between overflow-hidden rounded-md shadow-sm select-none ${className}`}
+      style={{ backgroundColor: palette.bg, color: palette.text }}
+    >
+      {/* Subtle book spine */}
+      <div
+        className="absolute inset-y-0 left-0 w-3 border-r border-white/10"
+        style={{ backgroundColor: palette.spine }}
+      />
+      <div className={`relative z-10 flex h-full flex-col justify-between ${size === 'sm' ? 'p-2.5 pl-4' : 'p-4 pl-6'}`}>
+        <div className="border-t border-white/20 pt-2">
+          <p
+            className={`font-serif font-medium leading-snug line-clamp-3 ${
+              size === 'sm' ? 'text-[11px]' : size === 'lg' ? 'text-lg' : 'text-sm'
+            }`}
+            style={{ fontFamily: "'Literata', Georgia, serif" }}
+          >
+            {book.title}
+          </p>
+        </div>
+        <div className="border-b border-white/15 pb-1.5">
+          <p
+            className={`truncate uppercase tracking-wider opacity-80 ${
+              size === 'sm' ? 'text-[9px]' : 'text-[10px]'
+            }`}
+            style={{ color: palette.accent }}
+          >
+            {book.author}
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// 7. HELPER: APPLY HIGHLIGHTS TO CHAPTER HTML
+// ============================================================================
+
+function applyHighlightsToHtml(html, chapterHighlights) {
+  if (!chapterHighlights || chapterHighlights.length === 0) return html;
+  let result = html;
+  for (const hl of chapterHighlights) {
+    if (!hl.text || hl.text.length < 2) continue;
+    const colorObj = HIGHLIGHT_COLORS.find((c) => c.id === hl.color) || HIGHLIGHT_COLORS[0];
+    // Escape regex special characters
+    const escaped = hl.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    try {
+      const regex = new RegExp(`(?![^<]*>)(${escaped})`, 'i');
+      result = result.replace(
+        regex,
+        `<mark data-highlight-id="${hl.id}" style="background-color:${colorObj.bg}; border-bottom: 1.5px solid ${colorObj.border}; color: inherit; border-radius: 2px; padding: 0 1px; cursor: pointer;">$1</mark>`
+      );
+    } catch (e) {
+      // Skip malformed regex edge cases
+    }
+  }
+  return result;
+}
+
+// ============================================================================
+// 8. DEDICATED KINDLE-INSPIRED READER COMPONENT
+// ============================================================================
+
+function EpubReader({
+  book,
+  parsedEpub,
+  settings,
+  onUpdateSettings,
+  onUpdateBookProgress,
+  bookmarks,
+  onAddBookmark,
+  onDeleteBookmark,
+  highlights,
+  onAddHighlight,
+  onUpdateHighlightNote,
+  onDeleteHighlight,
+  onRecordReadingTick,
+  onClose,
+  showToast,
+}) {
+  const [chapterIndex, setChapterIndex] = useState(book.currentChapterIndex || 0);
+  const [pageInChapter, setPageInChapter] = useState(book.currentPageInChapter || 0);
+  const [totalPagesInChapter, setTotalPagesInChapter] = useState(1);
+  const [chromeVisible, setChromeVisible] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  // Panels & popovers
+  const [showTypography, setShowTypography] = useState(false);
+  const [sidePanel, setSidePanel] = useState(null); // null | 'toc' | 'bookmarks' | 'highlights' | 'search'
+  const [goToPageInput, setGoToPageInput] = useState('');
+  const [showGoToPage, setShowGoToPage] = useState(false);
+
+  // Search inside book
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState([]);
+
+  // Text selection toolbar for highlights/notes
+  const [selectionPopup, setSelectionPopup] = useState(null); // { text, x, y }
+  const [noteDraft, setNoteDraft] = useState('');
+  const [showNoteInput, setShowNoteInput] = useState(false);
+  const [pendingHighlightColor, setPendingHighlightColor] = useState('yellow');
+  const [editingHighlightId, setEditingHighlightId] = useState(null);
+  const [editingNoteText, setEditingNoteText] = useState('');
+
+  const readerRootRef = useRef(null);
+  const viewportRef = useRef(null);
+  const contentRef = useRef(null);
+  const inactivityTimerRef = useRef(null);
+  const [viewportSize, setViewportSize] = useState({ width: 800, height: 600 });
+
+  const chapters = parsedEpub.chapters;
+  const currentChapter = chapters[chapterIndex] || chapters[0];
+  const chapterHighlights = useMemo(
+    () => highlights.filter((h) => h.bookId === book.id && h.chapterIndex === chapterIndex),
+    [highlights, book.id, chapterIndex]
+  );
+
+  const bookBookmarks = useMemo(
+    () => bookmarks.filter((b) => b.bookId === book.id).sort((a, b) => b.createdAt - a.createdAt),
+    [bookmarks, book.id]
+  );
+
+  const bookHighlights = useMemo(
+    () => highlights.filter((h) => h.bookId === book.id).sort((a, b) => b.createdAt - a.createdAt),
+    [highlights, book.id]
+  );
+
+  // Active theme colors
+  const themeColors = useMemo(() => {
+    if (settings.theme === 'custom') {
+      return {
+        ...THEMES.custom,
+        bg: settings.customBg || '#FAF9F5',
+        text: settings.customText || '#1F1E1C',
+      };
+    }
+    return THEMES[settings.theme] || THEMES.light;
+  }, [settings.theme, settings.customBg, settings.customText]);
+
+  const activeFont = useMemo(
+    () => FONT_FAMILIES.find((f) => f.id === settings.fontFamily) || FONT_FAMILIES[0],
+    [settings.fontFamily]
+  );
+
+  // Determine if two-page spread is active (only on wide screens >= 1024px)
+  const isTwoPage = settings.navigationMode === 'paginated' && settings.pageLayout === 'double' && viewportSize.width >= 1024;
+
+  // Compute overall book progress & estimated remaining reading time
+  const { overallProgress, remainingMinutes } = useMemo(() => {
+    const totalWords = parsedEpub.totalWords || 1;
+    let wordsBefore = 0;
+    for (let i = 0; i < chapterIndex; i++) {
+      wordsBefore += chapters[i]?.wordCount || 0;
+    }
+    const chapterFraction =
+      totalPagesInChapter > 1 ? pageInChapter / (totalPagesInChapter - 1) : 1;
+    const wordsRead = wordsBefore + (currentChapter?.wordCount || 0) * chapterFraction;
+    const pct = Math.min(100, Math.max(0, Math.round((wordsRead / totalWords) * 100)));
+    const wordsLeft = Math.max(0, totalWords - wordsRead);
+    const minsLeft = Math.max(1, Math.ceil(wordsLeft / 250));
+    return { overallProgress: pct, remainingMinutes: minsLeft };
+  }, [chapters, chapterIndex, pageInChapter, totalPagesInChapter, parsedEpub.totalWords, currentChapter]);
+
+  // Auto-hide chrome after 3 seconds of inactivity
+  const resetInactivityTimer = useCallback(() => {
+    if (inactivityTimerRef.current) clearTimeout(inactivityTimerRef.current);
+    inactivityTimerRef.current = setTimeout(() => {
+      if (!showTypography && !sidePanel && !selectionPopup && !showGoToPage) {
+        setChromeVisible(false);
+      }
+    }, 3000);
+  }, [showTypography, sidePanel, selectionPopup, showGoToPage]);
+
+  useEffect(() => {
+    resetInactivityTimer();
+    return () => {
+      if (inactivityTimerRef.current) clearTimeout(inactivityTimerRef.current);
+    };
+  }, [resetInactivityTimer]);
+
+  // Active reading timer: increments reading time & daily streak every 15 seconds
+  useEffect(() => {
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        onRecordReadingTick(book.id, 15);
+      }
+    }, 15000);
+    return () => clearInterval(interval);
+  }, [book.id, onRecordReadingTick]);
+
+  // Track viewport size for responsive column pagination
+  useEffect(() => {
+    const updateSize = () => {
+      if (viewportRef.current) {
+        setViewportSize({
+          width: viewportRef.current.clientWidth,
+          height: viewportRef.current.clientHeight,
+        });
+      }
+    };
+    updateSize();
+    window.addEventListener('resize', updateSize);
+    return () => window.removeEventListener('resize', updateSize);
+  }, []);
+
+  // Measure total pages in current chapter whenever layout, chapter, or typography changes
+  useEffect(() => {
+    if (settings.navigationMode !== 'paginated') {
+      setTotalPagesInChapter(1);
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (contentRef.current && viewportRef.current) {
+        const scrollW = contentRef.current.scrollWidth;
+        const pageW = viewportRef.current.clientWidth;
+        if (pageW > 0) {
+          const pages = Math.max(1, Math.round(scrollW / pageW));
+          setTotalPagesInChapter(pages);
+          setPageInChapter((prev) => Math.min(prev, pages - 1));
+        }
+      }
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [
+    chapterIndex,
+    viewportSize,
+    settings.fontSize,
+    settings.fontFamily,
+    settings.fontWeight,
+    settings.lineHeight,
+    settings.paragraphSpacing,
+    settings.pageMargin,
+    settings.columnWidth,
+    settings.pageZoom,
+    settings.pageLayout,
+    settings.navigationMode,
+    chapterHighlights.length,
+  ]);
+
+  // Persist reading position automatically
+  useEffect(() => {
+    if (!settings.autoSavePosition) return;
+    const status =
+      overallProgress >= 98 ? 'completed' : overallProgress > 0 || chapterIndex > 0 ? 'reading' : 'reading';
+    onUpdateBookProgress(book.id, {
+      currentChapterIndex: chapterIndex,
+      currentPageInChapter: pageInChapter,
+      progress: overallProgress,
+      status,
+      lastOpenedAt: Date.now(),
+    });
+  }, [chapterIndex, pageInChapter, overallProgress, book.id, settings.autoSavePosition, onUpdateBookProgress]);
+
+  // Page & chapter navigation
+  const goNext = useCallback(() => {
+    if (settings.navigationMode === 'scroll') {
+      if (chapterIndex < chapters.length - 1) {
+        setChapterIndex((c) => c + 1);
+        setPageInChapter(0);
+        if (viewportRef.current) viewportRef.current.scrollTop = 0;
+      }
+      return;
+    }
+    if (pageInChapter < totalPagesInChapter - 1) {
+      setPageInChapter((p) => p + 1);
+    } else if (chapterIndex < chapters.length - 1) {
+      setChapterIndex((c) => c + 1);
+      setPageInChapter(0);
+    }
+  }, [settings.navigationMode, pageInChapter, totalPagesInChapter, chapterIndex, chapters.length]);
+
+  const goPrev = useCallback(() => {
+    if (settings.navigationMode === 'scroll') {
+      if (chapterIndex > 0) {
+        setChapterIndex((c) => c - 1);
+        setPageInChapter(0);
+        if (viewportRef.current) viewportRef.current.scrollTop = 0;
+      }
+      return;
+    }
+    if (pageInChapter > 0) {
+      setPageInChapter((p) => p - 1);
+    } else if (chapterIndex > 0) {
+      setChapterIndex((c) => c - 1);
+      setPageInChapter(0);
+    }
+  }, [settings.navigationMode, pageInChapter, chapterIndex]);
+
+  // Keyboard navigation
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+      if (e.key === 'ArrowRight' || e.key === 'PageDown') {
+        e.preventDefault();
+        goNext();
+      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        e.preventDefault();
+        goPrev();
+      } else if (e.key === 'Escape') {
+        setShowTypography(false);
+        setSidePanel(null);
+        setSelectionPopup(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [goNext, goPrev]);
+
+  // Fullscreen toggle
+  const toggleFullscreen = async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await readerRootRef.current?.requestFullscreen();
+        setIsFullscreen(true);
+      } else {
+        await document.exitFullscreen();
+        setIsFullscreen(false);
+      }
+    } catch (err) {
+      showToast('Fullscreen mode is not supported in this browser context.', 'error');
+    }
+  };
+
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  // Bookmark current position
+  const existingBookmark = useMemo(
+    () =>
+      bookBookmarks.find(
+        (b) => b.chapterIndex === chapterIndex && b.pageInChapter === pageInChapter
+      ),
+    [bookBookmarks, chapterIndex, pageInChapter]
+  );
+
+  const handleToggleBookmark = () => {
+    if (existingBookmark) {
+      onDeleteBookmark(existingBookmark.id);
+      showToast('Bookmark removed');
+    } else {
+      const excerpt = currentChapter.plainText.slice(0, 120) + (currentChapter.plainText.length > 120 ? '…' : '');
+      onAddBookmark({
+        id: generateId('bm'),
+        bookId: book.id,
+        chapterIndex,
+        chapterTitle: currentChapter.title,
+        pageInChapter,
+        excerpt,
+        createdAt: Date.now(),
+      });
+      showToast('Page bookmarked');
+    }
+  };
+
+  // Handle text selection for highlights & notes
+  const handleMouseUpContent = () => {
+    const sel = window.getSelection();
+    const selectedText = sel?.toString().trim();
+    if (!selectedText || selectedText.length < 2) {
+      setSelectionPopup(null);
+      setShowNoteInput(false);
+      return;
+    }
+    const range = sel.getRangeAt(0);
+    const rect = range.getBoundingClientRect();
+    setSelectionPopup({
+      text: selectedText,
+      x: Math.min(window.innerWidth - 180, Math.max(180, rect.left + rect.width / 2)),
+      y: Math.max(70, rect.top - 12),
+    });
+    setShowNoteInput(false);
+    setNoteDraft('');
+  };
+
+  const handleCreateHighlight = (colorId, note = '') => {
+    if (!selectionPopup?.text) return;
+    onAddHighlight({
+      id: generateId('hl'),
+      bookId: book.id,
+      chapterIndex,
+      chapterTitle: currentChapter.title,
+      text: selectionPopup.text,
+      color: colorId,
+      note: note.trim(),
+      createdAt: Date.now(),
+    });
+    window.getSelection()?.removeAllRanges();
+    setSelectionPopup(null);
+    setShowNoteInput(false);
+    setNoteDraft('');
+    showToast(note.trim() ? 'Highlight & note saved' : 'Highlight saved');
+  };
+
+  const handleCopySelection = () => {
+    if (!selectionPopup?.text) return;
+    navigator.clipboard?.writeText(selectionPopup.text);
+    setSelectionPopup(null);
+    showToast('Copied to clipboard');
+  };
+
+  // Search inside current book
+  useEffect(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (q.length < 2) {
+      setSearchResults([]);
+      return;
+    }
+    const results = [];
+    for (const ch of chapters) {
+      const lower = ch.plainText.toLowerCase();
+      let idx = lower.indexOf(q);
+      let count = 0;
+      while (idx !== -1 && count < 5) {
+        const start = Math.max(0, idx - 50);
+        const end = Math.min(ch.plainText.length, idx + q.length + 70);
+        results.push({
+          chapterIndex: ch.index,
+          chapterTitle: ch.title,
+          snippet: (start > 0 ? '…' : '') + ch.plainText.slice(start, end) + (end < ch.plainText.length ? '…' : ''),
+        });
+        idx = lower.indexOf(q, idx + q.length);
+        count++;
+      }
+    }
+    setSearchResults(results);
+  }, [searchQuery, chapters]);
+
+  // Handle clicks inside chapter (internal EPUB links + edge tap navigation)
+  const handleCanvasClick = (e) => {
+    // Check if user clicked an internal EPUB link
+    const link = e.target.closest('a[data-epub-href]');
+    if (link) {
+      e.preventDefault();
+      const targetHref = link.getAttribute('data-epub-href');
+      const targetChapter = chapters.find((ch) => ch.href === targetHref);
+      if (targetChapter) {
+        setChapterIndex(targetChapter.index);
+        setPageInChapter(0);
+      }
+      return;
+    }
+
+    // Don't navigate if user is selecting text
+    const sel = window.getSelection()?.toString();
+    if (sel && sel.length > 0) return;
+
+    const rect = e.currentTarget.getBoundingClientRect();
+    const clickX = e.clientX - rect.left;
+    const ratio = clickX / rect.width;
+
+    if (settings.navigationMode === 'paginated') {
+      if (ratio < 0.22) {
+        goPrev();
+        return;
+      }
+      if (ratio > 0.78) {
+        goNext();
+        return;
+      }
+    }
+
+    // Center tap toggles chrome visibility
+    setChromeVisible((v) => !v);
+    resetInactivityTimer();
+  };
+
+  const handleMouseMoveReader = (e) => {
+    const y = e.clientY;
+    if (y < 70 || y > window.innerHeight - 75) {
+      setChromeVisible(true);
+    }
+    resetInactivityTimer();
+  };
+
+  const handleGoToPageSubmit = (e) => {
+    e.preventDefault();
+    const num = parseInt(goToPageInput, 10);
+    if (!isNaN(num) && num >= 1 && num <= totalPagesInChapter) {
+      setPageInChapter(num - 1);
+      setShowGoToPage(false);
+      setGoToPageInput('');
+    }
+  };
+
+  const renderedChapterHtml = useMemo(
+    () => applyHighlightsToHtml(currentChapter?.html || '', chapterHighlights),
+    [currentChapter?.html, chapterHighlights]
+  );
+
+  // Effective column width & padding for paginated mode
+  const horizontalPad = Math.max(16, Math.min(settings.pageMargin, viewportSize.width * 0.15));
+  const columnGap = horizontalPad * 2;
+  const effectiveFontSize = Math.round((settings.fontSize * settings.pageZoom) / 100);
+
+  return (
+    <div
+      ref={readerRootRef}
+      onMouseMove={handleMouseMoveReader}
+      className="fixed inset-0 z-50 flex flex-col overflow-hidden transition-colors duration-300 select-none"
+      style={{ backgroundColor: themeColors.bg, color: themeColors.text }}
+    >
+      {/* Dynamic Reader Typography Styles */}
+      <style>{`
+        .epub-prose {
+          font-family: ${activeFont.css};
+          font-size: ${effectiveFontSize}px;
+          font-weight: ${settings.fontWeight};
+          line-height: ${settings.lineHeight};
+          text-align: ${settings.textAlign};
+          color: ${themeColors.text};
+        }
+        .epub-prose p {
+          margin-bottom: ${settings.paragraphSpacing}em;
+        }
+        .epub-prose h1, .epub-prose h2, .epub-prose h3, .epub-prose h4 {
+          font-weight: 600;
+          line-height: 1.3;
+          margin-top: 1.2em;
+          margin-bottom: 0.6em;
+          break-after: avoid;
+        }
+        .epub-prose h1 { font-size: 1.55em; }
+        .epub-prose h2 { font-size: 1.3em; }
+        .epub-prose h3 { font-size: 1.15em; }
+        .epub-prose blockquote {
+          border-left: 2.5px solid ${themeColors.muted};
+          padding-left: 1.1em;
+          margin: 1.2em 0;
+          font-style: italic;
+          opacity: 0.9;
+        }
+        .epub-prose ul, .epub-prose ol {
+          margin: 0.8em 0 1em 1.5em;
+        }
+        .epub-prose li {
+          margin-bottom: 0.4em;
+        }
+        .epub-prose img {
+          max-width: 100%;
+          max-height: 65vh;
+          height: auto;
+          display: block;
+          margin: 1em auto;
+          border-radius: 4px;
+        }
+        .epub-prose table {
+          width: 100%;
+          border-collapse: collapse;
+          margin: 1em 0;
+          font-size: 0.9em;
+        }
+        .epub-prose th, .epub-prose td {
+          border: 1px solid ${themeColors.border};
+          padding: 0.5em 0.75em;
+          text-align: left;
+        }
+        .epub-prose a {
+          color: inherit;
+          text-decoration: underline;
+          text-underline-offset: 3px;
+          opacity: 0.85;
+        }
+      `}</style>
+
+      {/* TOP BAR (Auto-hides) */}
+      <header
+        className={`absolute top-0 inset-x-0 z-30 flex items-center justify-between px-4 sm:px-6 h-14 border-b transition-all duration-300 ${
+          chromeVisible ? 'translate-y-0 opacity-100' : '-translate-y-full opacity-0 pointer-events-none'
+        }`}
+        style={{ backgroundColor: themeColors.bg, borderColor: themeColors.border }}
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            onClick={onClose}
+            className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors hover:opacity-80"
+            style={{ backgroundColor: themeColors.surface }}
+            title="Back to Library"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            <span className="hidden sm:inline">Library</span>
+          </button>
+          <div className="min-w-0">
+            <h1 className="truncate text-sm font-medium">{book.title}</h1>
+            <p className="truncate text-xs" style={{ color: themeColors.muted }}>
+              {currentChapter?.title}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1 sm:gap-1.5">
+          <button
+            onClick={() => {
+              setSidePanel(sidePanel === 'toc' ? null : 'toc');
+              setShowTypography(false);
+            }}
+            className={`rounded-lg p-2 transition-colors ${sidePanel === 'toc' ? 'ring-1 ring-current' : 'hover:opacity-75'}`}
+            title="Table of Contents"
+          >
+            <List className="h-4 w-4" />
+          </button>
+          <button
+            onClick={() => {
+              setSidePanel(sidePanel === 'search' ? null : 'search');
+              setShowTypography(false);
+            }}
+            className={`rounded-lg p-2 transition-colors ${sidePanel === 'search' ? 'ring-1 ring-current' : 'hover:opacity-75'}`}
+            title="Search in Book"
+          >
+            <Search className="h-4 w-4" />
+          </button>
+          <button
+            onClick={() => {
+              setSidePanel(sidePanel === 'highlights' ? null : 'highlights');
+              setShowTypography(false);
+            }}
+            className={`rounded-lg p-2 transition-colors ${sidePanel === 'highlights' ? 'ring-1 ring-current' : 'hover:opacity-75'}`}
+            title="Highlights & Notes"
+          >
+            <Highlighter className="h-4 w-4" />
+          </button>
+          <button
+            onClick={() => {
+              setSidePanel(sidePanel === 'bookmarks' ? null : 'bookmarks');
+              setShowTypography(false);
+            }}
+            className={`rounded-lg p-2 transition-colors ${sidePanel === 'bookmarks' ? 'ring-1 ring-current' : 'hover:opacity-75'}`}
+            title="Bookmarks"
+          >
+            <BookMarked className="h-4 w-4" />
+          </button>
+          <button
+            onClick={handleToggleBookmark}
+            className="rounded-lg p-2 transition-colors hover:opacity-75"
+            title={existingBookmark ? 'Remove Bookmark' : 'Bookmark Current Page'}
+          >
+            {existingBookmark ? (
+              <BookmarkCheck className="h-4 w-4 text-amber-500 fill-amber-500" />
+            ) : (
+              <Bookmark className="h-4 w-4" />
+            )}
+          </button>
+          <button
+            onClick={() => {
+              setShowTypography((v) => !v);
+              setSidePanel(null);
+            }}
+            className={`rounded-lg px-2.5 py-1.5 text-sm font-serif font-semibold transition-colors ${
+              showTypography ? 'ring-1 ring-current' : 'hover:opacity-75'
+            }`}
+            title="Typography & Layout Settings"
+          >
+            Aa
+          </button>
+          <button
+            onClick={toggleFullscreen}
+            className="hidden sm:flex rounded-lg p-2 transition-colors hover:opacity-75"
+            title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+          >
+            {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+          </button>
+        </div>
+      </header>
+
+      {/* MAIN READING VIEWPORT */}
+      <main
+        onClick={handleCanvasClick}
+        onMouseUp={handleMouseUpContent}
+        className="relative flex-1 flex items-center justify-center overflow-hidden pt-14 pb-14"
+      >
+        {/* Left/Right subtle hover arrows for desktop paginated mode */}
+        {settings.navigationMode === 'paginated' && (
+          <>
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                goPrev();
+              }}
+              disabled={chapterIndex === 0 && pageInChapter === 0}
+              className={`hidden md:flex absolute left-3 z-20 h-12 w-10 items-center justify-center rounded-full transition-opacity duration-200 disabled:opacity-0 ${
+                chromeVisible ? 'opacity-60 hover:opacity-100' : 'opacity-0 hover:opacity-70'
+              }`}
+              style={{ backgroundColor: themeColors.surface }}
+              aria-label="Previous Page"
+            >
+              <ChevronLeft className="h-5 w-5" />
+            </button>
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                goNext();
+              }}
+              disabled={chapterIndex === chapters.length - 1 && pageInChapter >= totalPagesInChapter - 1}
+              className={`hidden md:flex absolute right-3 z-20 h-12 w-10 items-center justify-center rounded-full transition-opacity duration-200 disabled:opacity-0 ${
+                chromeVisible ? 'opacity-60 hover:opacity-100' : 'opacity-0 hover:opacity-70'
+              }`}
+              style={{ backgroundColor: themeColors.surface }}
+              aria-label="Next Page"
+            >
+              <ChevronRight className="h-5 w-5" />
+            </button>
+          </>
+        )}
+
+        {/* Content Container */}
+        {settings.navigationMode === 'paginated' ? (
+          <div
+            ref={viewportRef}
+            className="relative h-full w-full overflow-hidden select-text"
+            style={{
+              maxWidth: isTwoPage ? `${Math.min(1320, settings.columnWidth * 1.85)}px` : `${settings.columnWidth}px`,
+            }}
+          >
+            <div
+              ref={contentRef}
+              className="epub-prose h-full transition-transform duration-300 ease-out"
+              style={{
+                columnWidth: isTwoPage
+                  ? `${Math.max(260, (viewportSize.width - horizontalPad * 3) / 2)}px`
+                  : `${Math.max(260, viewportSize.width - horizontalPad * 2)}px`,
+                columnGap: `${columnGap}px`,
+                columnFill: 'auto',
+                height: '100%',
+                paddingLeft: `${horizontalPad}px`,
+                paddingRight: `${horizontalPad}px`,
+                paddingTop: '12px',
+                paddingBottom: '12px',
+                transform: `translateX(-${pageInChapter * viewportSize.width}px)`,
+              }}
+              dangerouslySetInnerHTML={{ __html: renderedChapterHtml }}
+            />
+          </div>
+        ) : (
+          <div
+            ref={viewportRef}
+            className="h-full w-full overflow-y-auto select-text px-4 sm:px-8 py-6"
+          >
+            <div
+              className="epub-prose mx-auto pb-20"
+              style={{ maxWidth: `${settings.columnWidth}px` }}
+              dangerouslySetInnerHTML={{ __html: renderedChapterHtml }}
+            />
+            <div
+              className="mx-auto flex items-center justify-between border-t pt-6 pb-12"
+              style={{ maxWidth: `${settings.columnWidth}px`, borderColor: themeColors.border }}
+            >
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  goPrev();
+                }}
+                disabled={chapterIndex === 0}
+                className="flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-30"
+                style={{ backgroundColor: themeColors.surface }}
+              >
+                <ChevronLeft className="h-4 w-4" /> Previous Chapter
+              </button>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  goNext();
+                }}
+                disabled={chapterIndex === chapters.length - 1}
+                className="flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-30"
+                style={{ backgroundColor: themeColors.surface }}
+              >
+                Next Chapter <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* FLOATING TEXT SELECTION TOOLBAR (Highlights, Notes, Copy) */}
+      {selectionPopup && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="fixed z-50 -translate-x-1/2 -translate-y-full rounded-xl border shadow-lg p-2"
+          style={{
+            left: selectionPopup.x,
+            top: selectionPopup.y,
+            backgroundColor: themeColors.bg,
+            borderColor: themeColors.border,
+          }}
+        >
+          <div className="flex items-center gap-1.5">
+            {HIGHLIGHT_COLORS.map((c) => (
+              <button
+                key={c.id}
+                onClick={() => handleCreateHighlight(c.id)}
+                className="h-6 w-6 rounded-full border transition-transform hover:scale-110"
+                style={{ backgroundColor: c.swatch, borderColor: c.border }}
+                title={`Highlight ${c.label}`}
+              />
+            ))}
+            <div className="mx-1 h-4 w-px" style={{ backgroundColor: themeColors.border }} />
+            <button
+              onClick={() => setShowNoteInput((v) => !v)}
+              className="flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium hover:opacity-80"
+              style={{ backgroundColor: themeColors.surface }}
+            >
+              <MessageSquare className="h-3.5 w-3.5" /> Note
+            </button>
+            <button
+              onClick={handleCopySelection}
+              className="flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium hover:opacity-80"
+              style={{ backgroundColor: themeColors.surface }}
+            >
+              <Copy className="h-3.5 w-3.5" /> Copy
+            </button>
+          </div>
+          {showNoteInput && (
+            <div className="mt-2 flex flex-col gap-1.5 pt-2 border-t" style={{ borderColor: themeColors.border }}>
+              <textarea
+                value={noteDraft}
+                onChange={(e) => setNoteDraft(e.target.value)}
+                placeholder="Add a personal note..."
+                rows={2}
+                className="w-60 rounded-md border p-1.5 text-xs focus:outline-none"
+                style={{
+                  backgroundColor: themeColors.surface,
+                  borderColor: themeColors.border,
+                  color: themeColors.text,
+                }}
+              />
+              <div className="flex justify-end gap-1.5">
+                <button
+                  onClick={() => setShowNoteInput(false)}
+                  className="rounded px-2 py-1 text-xs opacity-70 hover:opacity-100"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={() => handleCreateHighlight(pendingHighlightColor, noteDraft)}
+                  className="rounded bg-stone-900 px-2.5 py-1 text-xs font-medium text-white"
+                >
+                  Save Note
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TYPOGRAPHY & LAYOUT POPOVER ("Aa") */}
+      {showTypography && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="absolute right-4 top-16 z-40 w-80 sm:w-96 max-h-[80vh] overflow-y-auto rounded-2xl border p-5 shadow-xl"
+          style={{ backgroundColor: themeColors.bg, borderColor: themeColors.border }}
+        >
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-sm font-semibold">Reading Appearance</h3>
+            <button onClick={() => setShowTypography(false)} className="p-1 opacity-70 hover:opacity-100">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          {/* Theme Selector */}
+          <div className="mb-5">
+            <label className="text-xs font-medium uppercase tracking-wider opacity-60">Theme</label>
+            <div className="mt-2 grid grid-cols-4 gap-2">
+              {['light', 'sepia', 'dark', 'custom'].map((tKey) => {
+                const t = THEMES[tKey];
+                const active = settings.theme === tKey;
+                return (
+                  <button
+                    key={tKey}
+                    onClick={() => onUpdateSettings({ theme: tKey })}
+                    className={`flex flex-col items-center gap-1 rounded-xl border py-2 text-xs font-medium transition-all ${
+                      active ? 'ring-2 ring-stone-500' : 'opacity-80 hover:opacity-100'
+                    }`}
+                    style={{
+                      backgroundColor: tKey === 'custom' ? settings.customBg : t.bg,
+                      color: tKey === 'custom' ? settings.customText : t.text,
+                      borderColor: t.border,
+                    }}
+                  >
+                    {t.name}
+                  </button>
+                );
+              })}
+            </div>
+            {settings.theme === 'custom' && (
+              <div className="mt-2.5 flex items-center gap-3 text-xs">
+                <label className="flex items-center gap-1.5">
+                  Bg:
+                  <input
+                    type="color"
+                    value={settings.customBg}
+                    onChange={(e) => onUpdateSettings({ customBg: e.target.value })}
+                    className="h-6 w-8 cursor-pointer rounded border-0"
+                  />
+                </label>
+                <label className="flex items-center gap-1.5">
+                  Text:
+                  <input
+                    type="color"
+                    value={settings.customText}
+                    onChange={(e) => onUpdateSettings({ customText: e.target.value })}
+                    className="h-6 w-8 cursor-pointer rounded border-0"
+                  />
+                </label>
+              </div>
+            )}
+          </div>
+
+          {/* Font Family */}
+          <div className="mb-4">
+            <label className="text-xs font-medium uppercase tracking-wider opacity-60">Typeface</label>
+            <select
+              value={settings.fontFamily}
+              onChange={(e) => onUpdateSettings({ fontFamily: e.target.value })}
+              className="mt-1.5 w-full rounded-lg border px-3 py-2 text-sm focus:outline-none"
+              style={{ backgroundColor: themeColors.surface, borderColor: themeColors.border, color: themeColors.text }}
+            >
+              {FONT_FAMILIES.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name} ({f.category})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Font Size */}
+          <div className="mb-4">
+            <div className="flex justify-between text-xs mb-1">
+              <span className="opacity-70">Font Size</span>
+              <span className="font-medium">{settings.fontSize}px</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => onUpdateSettings({ fontSize: Math.max(14, settings.fontSize - 1) })}
+                className="rounded-lg px-2.5 py-1 text-xs font-medium"
+                style={{ backgroundColor: themeColors.surface }}
+              >
+                A-
+              </button>
+              <input
+                type="range"
+                min={14}
+                max={32}
+                value={settings.fontSize}
+                onChange={(e) => onUpdateSettings({ fontSize: Number(e.target.value) })}
+                className="flex-1 accent-stone-600"
+              />
+              <button
+                onClick={() => onUpdateSettings({ fontSize: Math.min(32, settings.fontSize + 1) })}
+                className="rounded-lg px-2.5 py-1 text-sm font-medium"
+                style={{ backgroundColor: themeColors.surface }}
+              >
+                A+
+              </button>
+            </div>
+          </div>
+
+          {/* Line Spacing & Font Weight */}
+          <div className="grid grid-cols-2 gap-3 mb-4">
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="opacity-70">Line Height</span>
+                <span>{settings.lineHeight.toFixed(2)}</span>
+              </div>
+              <input
+                type="range"
+                min={1.2}
+                max={2.2}
+                step={0.05}
+                value={settings.lineHeight}
+                onChange={(e) => onUpdateSettings({ lineHeight: Number(e.target.value) })}
+                className="w-full accent-stone-600"
+              />
+            </div>
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="opacity-70">Weight</span>
+                <span>{settings.fontWeight}</span>
+              </div>
+              <input
+                type="range"
+                min={300}
+                max={700}
+                step={100}
+                value={settings.fontWeight}
+                onChange={(e) => onUpdateSettings({ fontWeight: Number(e.target.value) })}
+                className="w-full accent-stone-600"
+              />
+            </div>
+          </div>
+
+          {/* Paragraph Spacing & Page Zoom */}
+          <div className="grid grid-cols-2 gap-3 mb-4">
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="opacity-70">Paragraphs</span>
+                <span>{settings.paragraphSpacing.toFixed(1)}em</span>
+              </div>
+              <input
+                type="range"
+                min={0.4}
+                max={2.0}
+                step={0.1}
+                value={settings.paragraphSpacing}
+                onChange={(e) => onUpdateSettings({ paragraphSpacing: Number(e.target.value) })}
+                className="w-full accent-stone-600"
+              />
+            </div>
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="opacity-70">Zoom</span>
+                <span>{settings.pageZoom}%</span>
+              </div>
+              <input
+                type="range"
+                min={80}
+                max={140}
+                step={5}
+                value={settings.pageZoom}
+                onChange={(e) => onUpdateSettings({ pageZoom: Number(e.target.value) })}
+                className="w-full accent-stone-600"
+              />
+            </div>
+          </div>
+
+          {/* Margins & Column Width */}
+          <div className="grid grid-cols-2 gap-3 mb-4">
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="opacity-70">Margins</span>
+                <span>{settings.pageMargin}px</span>
+              </div>
+              <input
+                type="range"
+                min={16}
+                max={96}
+                step={8}
+                value={settings.pageMargin}
+                onChange={(e) => onUpdateSettings({ pageMargin: Number(e.target.value) })}
+                className="w-full accent-stone-600"
+              />
+            </div>
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="opacity-70">Width</span>
+                <span>{settings.columnWidth}px</span>
+              </div>
+              <input
+                type="range"
+                min={520}
+                max={960}
+                step={20}
+                value={settings.columnWidth}
+                onChange={(e) => onUpdateSettings({ columnWidth: Number(e.target.value) })}
+                className="w-full accent-stone-600"
+              />
+            </div>
+          </div>
+
+          {/* Alignment, Layout & Mode */}
+          <div className="grid grid-cols-3 gap-2 pt-2 border-t" style={{ borderColor: themeColors.border }}>
+            <button
+              onClick={() =>
+                onUpdateSettings({ textAlign: settings.textAlign === 'left' ? 'justify' : 'left' })
+              }
+              className="flex flex-col items-center gap-1 rounded-lg py-2 text-[11px] font-medium"
+              style={{ backgroundColor: themeColors.surface }}
+            >
+              {settings.textAlign === 'left' ? <AlignLeft className="h-4 w-4" /> : <AlignJustify className="h-4 w-4" />}
+              {settings.textAlign === 'left' ? 'Left' : 'Justify'}
+            </button>
+            <button
+              onClick={() =>
+                onUpdateSettings({ pageLayout: settings.pageLayout === 'single' ? 'double' : 'single' })
+              }
+              className="flex flex-col items-center gap-1 rounded-lg py-2 text-[11px] font-medium"
+              style={{ backgroundColor: themeColors.surface }}
+            >
+              {settings.pageLayout === 'single' ? <Square className="h-4 w-4" /> : <Columns className="h-4 w-4" />}
+              {settings.pageLayout === 'single' ? '1-Page' : '2-Page'}
+            </button>
+            <button
+              onClick={() =>
+                onUpdateSettings({
+                  navigationMode: settings.navigationMode === 'paginated' ? 'scroll' : 'paginated',
+                })
+              }
+              className="flex flex-col items-center gap-1 rounded-lg py-2 text-[11px] font-medium"
+              style={{ backgroundColor: themeColors.surface }}
+            >
+              {settings.navigationMode === 'paginated' ? <BookOpen className="h-4 w-4" /> : <ScrollText className="h-4 w-4" />}
+              {settings.navigationMode === 'paginated' ? 'Pages' : 'Scroll'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* SLIDE-OVER SIDE PANEL (TOC, Bookmarks, Highlights, Search) */}
+      {sidePanel && (
+        <aside
+          onClick={(e) => e.stopPropagation()}
+          className="absolute right-0 top-14 bottom-14 z-40 w-80 sm:w-96 border-l flex flex-col shadow-xl"
+          style={{ backgroundColor: themeColors.bg, borderColor: themeColors.border }}
+        >
+          <div className="flex items-center justify-between px-4 py-3 border-b" style={{ borderColor: themeColors.border }}>
+            <h3 className="text-sm font-semibold capitalize">
+              {sidePanel === 'toc'
+                ? 'Table of Contents'
+                : sidePanel === 'highlights'
+                ? `Highlights & Notes (${bookHighlights.length})`
+                : sidePanel === 'bookmarks'
+                ? `Bookmarks (${bookBookmarks.length})`
+                : 'Search in Book'}
+            </h3>
+            <button onClick={() => setSidePanel(null)} className="p-1 opacity-70 hover:opacity-100">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-3 space-y-1.5">
+            {sidePanel === 'toc' &&
+              parsedEpub.toc.map((entry, idx) => {
+                const isActive = entry.chapterIndex === chapterIndex;
+                return (
+                  <button
+                    key={idx}
+                    onClick={() => {
+                      setChapterIndex(entry.chapterIndex);
+                      setPageInChapter(0);
+                      setSidePanel(null);
+                    }}
+                    className={`w-full text-left rounded-lg px-3 py-2.5 text-sm transition-colors ${
+                      isActive ? 'font-semibold' : 'opacity-80 hover:opacity-100'
+                    }`}
+                    style={{ backgroundColor: isActive ? themeColors.surface : 'transparent' }}
+                  >
+                    {entry.title}
+                  </button>
+                );
+              })}
+
+            {sidePanel === 'bookmarks' && (
+              <>
+                {bookBookmarks.length === 0 ? (
+                  <p className="p-6 text-center text-xs opacity-60">
+                    No bookmarks yet. Click the bookmark icon in the top bar to save your place.
+                  </p>
+                ) : (
+                  bookBookmarks.map((bm) => (
+                    <div
+                      key={bm.id}
+                      className="rounded-xl border p-3 transition-colors"
+                      style={{ borderColor: themeColors.border, backgroundColor: themeColors.surface }}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <button
+                          onClick={() => {
+                            setChapterIndex(bm.chapterIndex);
+                            setPageInChapter(bm.pageInChapter || 0);
+                            setSidePanel(null);
+                          }}
+                          className="text-left flex-1"
+                        >
+                          <p className="text-xs font-semibold">{bm.chapterTitle}</p>
+                          <p className="mt-1 text-xs opacity-70 line-clamp-2">{bm.excerpt}</p>
+                        </button>
+                        <button
+                          onClick={() => onDeleteBookmark(bm.id)}
+                          className="p-1 opacity-50 hover:opacity-100 hover:text-red-500"
+                          title="Delete Bookmark"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </>
+            )}
+
+            {sidePanel === 'highlights' && (
+              <>
+                {bookHighlights.length === 0 ? (
+                  <p className="p-6 text-center text-xs opacity-60">
+                    Select any text in the book to highlight passages or attach personal notes.
+                  </p>
+                ) : (
+                  bookHighlights.map((hl) => {
+                    const colorObj = HIGHLIGHT_COLORS.find((c) => c.id === hl.color) || HIGHLIGHT_COLORS[0];
+                    return (
+                      <div
+                        key={hl.id}
+                        className="rounded-xl border p-3 space-y-2"
+                        style={{ borderColor: themeColors.border, backgroundColor: themeColors.surface }}
+                      >
+                        <div className="flex items-center justify-between text-[11px] opacity-65">
+                          <span className="truncate">{hl.chapterTitle}</span>
+                          <div className="flex items-center gap-1">
+                            <button
+                              onClick={() => {
+                                setEditingHighlightId(hl.id);
+                                setEditingNoteText(hl.note || '');
+                              }}
+                              className="p-1 hover:opacity-100"
+                              title="Edit Note"
+                            >
+                              <Edit3 className="h-3 w-3" />
+                            </button>
+                            <button
+                              onClick={() => onDeleteHighlight(hl.id)}
+                              className="p-1 hover:text-red-500"
+                              title="Delete Highlight"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </div>
+                        <button
+                          onClick={() => {
+                            setChapterIndex(hl.chapterIndex);
+                            setPageInChapter(0);
+                            setSidePanel(null);
+                          }}
+                          className="block w-full text-left text-xs leading-relaxed pl-2.5 border-l-2"
+                          style={{ borderColor: colorObj.border }}
+                        >
+                          "{hl.text}"
+                        </button>
+                        {editingHighlightId === hl.id ? (
+                          <div className="space-y-1.5 pt-1">
+                            <textarea
+                              value={editingNoteText}
+                              onChange={(e) => setEditingNoteText(e.target.value)}
+                              rows={2}
+                              className="w-full rounded-md border p-1.5 text-xs focus:outline-none"
+                              style={{
+                                backgroundColor: themeColors.bg,
+                                borderColor: themeColors.border,
+                                color: themeColors.text,
+                              }}
+                            />
+                            <div className="flex justify-end gap-1.5">
+                              <button
+                                onClick={() => setEditingHighlightId(null)}
+                                className="text-xs opacity-60 px-2 py-0.5"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                onClick={() => {
+                                  onUpdateHighlightNote(hl.id, editingNoteText);
+                                  setEditingHighlightId(null);
+                                  showToast('Note updated');
+                                }}
+                                className="rounded bg-stone-800 px-2.5 py-0.5 text-xs text-white"
+                              >
+                                Save
+                              </button>
+                            </div>
+                          </div>
+                        ) : hl.note ? (
+                          <p className="text-xs italic opacity-80 bg-black/5 rounded p-2">{hl.note}</p>
+                        ) : null}
+                      </div>
+                    );
+                  })
+                )}
+              </>
+            )}
+
+            {sidePanel === 'search' && (
+              <div className="space-y-3">
+                <div className="relative">
+                  <Search className="absolute left-3 top-2.5 h-4 w-4 opacity-50" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search text in this book..."
+                    autoFocus
+                    className="w-full rounded-lg border pl-9 pr-3 py-2 text-sm focus:outline-none"
+                    style={{
+                      backgroundColor: themeColors.surface,
+                      borderColor: themeColors.border,
+                      color: themeColors.text,
+                    }}
+                  />
+                </div>
+                {searchQuery.trim().length >= 2 && searchResults.length === 0 && (
+                  <p className="text-center text-xs opacity-60 py-6">No matches found.</p>
+                )}
+                {searchResults.map((res, idx) => (
+                  <button
+                    key={idx}
+                    onClick={() => {
+                      setChapterIndex(res.chapterIndex);
+                      setPageInChapter(0);
+                      setSidePanel(null);
+                    }}
+                    className="w-full text-left rounded-xl border p-3 transition-colors hover:opacity-90"
+                    style={{ borderColor: themeColors.border, backgroundColor: themeColors.surface }}
+                  >
+                    <p className="text-[11px] font-semibold opacity-70">{res.chapterTitle}</p>
+                    <p className="mt-1 text-xs leading-relaxed opacity-90">{res.snippet}</p>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </aside>
+      )}
+
+      {/* BOTTOM BAR (Auto-hides) */}
+      <footer
+        className={`absolute bottom-0 inset-x-0 z-30 flex items-center justify-between px-4 sm:px-6 h-14 border-t text-xs transition-all duration-300 ${
+          chromeVisible ? 'translate-y-0 opacity-100' : 'translate-y-full opacity-0 pointer-events-none'
+        }`}
+        style={{ backgroundColor: themeColors.bg, borderColor: themeColors.border, color: themeColors.muted }}
+      >
+        <div className="flex items-center gap-3">
+          {settings.navigationMode === 'paginated' ? (
+            showGoToPage ? (
+              <form onSubmit={handleGoToPageSubmit} className="flex items-center gap-1.5">
+                <input
+                  type="number"
+                  min={1}
+                  max={totalPagesInChapter}
+                  value={goToPageInput}
+                  onChange={(e) => setGoToPageInput(e.target.value)}
+                  placeholder={`1-${totalPagesInChapter}`}
+                  className="w-16 rounded border px-2 py-0.5 text-xs focus:outline-none"
+                  style={{ backgroundColor: themeColors.surface, borderColor: themeColors.border, color: themeColors.text }}
+                  autoFocus
+                />
+                <button type="submit" className="rounded px-2 py-0.5 font-medium" style={{ backgroundColor: themeColors.surface, color: themeColors.text }}>
+                  Go
+                </button>
+                <button type="button" onClick={() => setShowGoToPage(false)} className="opacity-60 hover:opacity-100">
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </form>
+            ) : (
+              <button
+                onClick={() => setShowGoToPage(true)}
+                className="hover:underline"
+                title="Click to jump to a specific page"
+              >
+                Page {pageInChapter + 1} of {totalPagesInChapter}
+              </button>
+            )
+          ) : (
+            <span>
+              Chapter {chapterIndex + 1} of {chapters.length}
+            </span>
+          )}
+        </div>
+
+        {/* Chapter Scrubber */}
+        <div className="hidden sm:flex items-center gap-3 flex-1 max-w-md mx-6">
+          <input
+            type="range"
+            min={0}
+            max={Math.max(0, chapters.length - 1)}
+            value={chapterIndex}
+            onChange={(e) => {
+              setChapterIndex(Number(e.target.value));
+              setPageInChapter(0);
+            }}
+            className="w-full accent-stone-500 h-1 cursor-pointer"
+            title="Jump to chapter"
+          />
+        </div>
+
+        <div className="flex items-center gap-3">
+          <span className="hidden sm:inline">{remainingMinutes} min left</span>
+          <span className="font-medium" style={{ color: themeColors.text }}>
+            {overallProgress}%
+          </span>
+        </div>
+      </footer>
+    </div>
+  );
+}
+
+// ============================================================================
+// 9. MAIN APPLICATION COMPONENT (My Library)
+// ============================================================================
+
+export default function App() {
+  // Core persisted data
+  const [books, setBooks] = useState([]);
+  const [collections, setCollections] = useState([]);
+  const [bookmarks, setBookmarks] = useState([]);
+  const [highlights, setHighlights] = useState([]);
+  const [dailyStats, setDailyStats] = useState([]);
+  const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+  const [isLoaded, setIsLoaded] = useState(false);
+
+  // Navigation & UI state
+  const [activeView, setActiveView] = useState('dashboard'); // 'dashboard' | 'library' | 'collections' | 'settings'
+  const [selectedCollectionId, setSelectedCollectionId] = useState(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const [isProcessingUpload, setIsProcessingUpload] = useState(false);
+
+  // Library filters
+  const [libraryViewMode, setLibraryViewMode] = useState('grid'); // 'grid' | 'list'
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState('recent_added'); // 'recent_added' | 'recent_read' | 'title' | 'author'
+  const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'not_started' | 'reading' | 'completed'
+
+  // Active reader state
+  const [activeBook, setActiveBook] = useState(null);
+  const [activeParsedEpub, setActiveParsedEpub] = useState(null);
+  const [openingBookId, setOpeningBookId] = useState(null);
+
+  // Modals & Toasts
+  const [toast, setToast] = useState(null);
+  const [editingBook, setEditingBook] = useState(null);
+  const [deletingBook, setDeletingBook] = useState(null);
+  const [duplicatePrompt, setDuplicatePrompt] = useState(null); // { file, buffer, hash, existingBook }
+  const [newCollectionName, setNewCollectionName] = useState('');
+  const [renamingCollection, setRenamingCollection] = useState(null);
+  const [addingBooksToCollection, setAddingBooksToCollection] = useState(null);
+
+  const fileInputRef = useRef(null);
+  const backupInputRef = useRef(null);
+
+  const showToast = useCallback((message, type = 'info') => {
+    setToast({ message, type, id: Date.now() });
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3200);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  // Load Google Fonts dynamically
+  useEffect(() => {
+    const linkId = 'my-library-google-fonts';
+    if (!document.getElementById(linkId)) {
+      const link = document.createElement('link');
+      link.id = linkId;
+      link.rel = 'stylesheet';
+      link.href =
+        'https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,600;1,400&family=Inter:wght@400;500;600&family=Libre+Baskerville:ital,wght@0,400;0,700;1,400&family=Literata:ital,opsz,wght@0,7..72,300..700;1,7..72,400&family=Open+Sans:wght@400;600&display=swap';
+      document.head.appendChild(link);
+    }
+  }, []);
+
+  // Hydrate all data from IndexedDB on mount
+  useEffect(() => {
+    async function hydrate() {
+      try {
+        const [bks, cols, bms, hls, stats, prefRecord] = await Promise.all([
+          db.getAll('books'),
+          db.getAll('collections'),
+          db.getAll('bookmarks'),
+          db.getAll('highlights'),
+          db.getAll('dailyStats'),
+          db.get('settings', 'prefs'),
+        ]);
+        setBooks(bks);
+        setCollections(cols.sort((a, b) => a.createdAt - b.createdAt));
+        setBookmarks(bms);
+        setHighlights(hls);
+        setDailyStats(stats);
+        if (prefRecord?.value) {
+          setSettings({ ...DEFAULT_SETTINGS, ...prefRecord.value });
+        }
+      } catch (err) {
+        console.error('Failed to load IndexedDB:', err);
+        showToast('Could not initialize local storage.', 'error');
+      } finally {
+        setIsLoaded(true);
+      }
+    }
+    hydrate();
+  }, [showToast]);
+
+  // Update & persist settings
+  const updateSettings = useCallback(async (patch) => {
+    setSettings((prev) => {
+      const next = { ...prev, ...patch };
+      db.put('settings', { key: 'prefs', value: next }).catch(console.error);
+      return next;
+    });
+  }, []);
+
+  // Upload & Parse EPUB Pipeline
+  const ingestEpubBuffer = useCallback(
+    async (arrayBuffer, fileName = 'book.epub', skipDuplicateCheck = false) => {
+      setIsProcessingUpload(true);
+      try {
+        const fileHash = await sha256ArrayBuffer(arrayBuffer);
+        if (!skipDuplicateCheck) {
+          const existing = books.find((b) => b.fileHash === fileHash);
+          if (existing) {
+            setDuplicatePrompt({ arrayBuffer, fileName, fileHash, existingBook: existing });
+            setIsProcessingUpload(false);
+            return;
+          }
+        }
+
+        const parsed = await parseEpub(arrayBuffer);
+        const newBook = {
+          id: generateId('book'),
+          title: parsed.title || fileName.replace(/\.epub$/i, ''),
+          author: parsed.author || 'Unknown Author',
+          coverUrl: parsed.coverUrl || null,
+          fileHash,
+          addedAt: Date.now(),
+          lastOpenedAt: null,
+          status: 'not_started',
+          progress: 0,
+          currentChapterIndex: 0,
+          currentPageInChapter: 0,
+          scrollPercent: 0,
+          totalWords: parsed.totalWords || 0,
+          readingTimeSeconds: 0,
+          collectionIds: [],
+        };
+
+        await db.put('bookFiles', { id: newBook.id, data: arrayBuffer });
+        await db.put('books', newBook);
+
+        setBooks((prev) => [newBook, ...prev]);
+        showToast(`Added "${newBook.title}" to your library`);
+      } catch (err) {
+        console.error('EPUB upload error:', err);
+        showToast(err.message || 'Failed to parse EPUB file.', 'error');
+      } finally {
+        setIsProcessingUpload(false);
+      }
+    },
+    [books, showToast]
+  );
+
+  const handleFileInput = async (files) => {
+    if (!files || files.length === 0) return;
+    for (const file of Array.from(files)) {
+      if (!file.name.toLowerCase().endsWith('.epub')) {
+        showToast(`"${file.name}" is not an .epub file.`, 'error');
+        continue;
+      }
+      const buffer = await file.arrayBuffer();
+      await ingestEpubBuffer(buffer, file.name);
+    }
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const handleLoadSampleBook = async () => {
+    setIsProcessingUpload(true);
+    try {
+      const buffer = await generateSampleEpubArrayBuffer();
+      await ingestEpubBuffer(buffer, 'Meditations.epub');
+    } catch (err) {
+      showToast('Could not generate sample EPUB.', 'error');
+      setIsProcessingUpload(false);
+    }
+  };
+
+  // Open Book in Reader
+  const handleOpenBook = async (book) => {
+    setOpeningBookId(book.id);
+    try {
+      const fileRecord = await db.get('bookFiles', book.id);
+      if (!fileRecord?.data) {
+        showToast('EPUB file data is missing from local storage.', 'error');
+        setOpeningBookId(null);
+        return;
+      }
+      const parsed = await parseEpub(fileRecord.data);
+      const updatedBook = {
+        ...book,
+        lastOpenedAt: Date.now(),
+        status: book.status === 'not_started' ? 'reading' : book.status,
+      };
+      await db.put('books', updatedBook);
+      setBooks((prev) => prev.map((b) => (b.id === book.id ? updatedBook : b)));
+      setActiveBook(updatedBook);
+      setActiveParsedEpub(parsed);
+    } catch (err) {
+      showToast(err.message || 'Failed to open book.', 'error');
+    } finally {
+      setOpeningBookId(null);
+    }
+  };
+
+  // Update book progress from reader
+  const handleUpdateBookProgress = useCallback(async (bookId, patch) => {
+    setBooks((prev) =>
+      prev.map((b) => {
+        if (b.id !== bookId) return b;
+        const wasCompleted = b.status === 'completed';
+        const updated = { ...b, ...patch };
+        db.put('books', updated).catch(console.error);
+
+        // If newly completed, record in dailyStats
+        if (!wasCompleted && updated.status === 'completed') {
+          const today = getTodayKey();
+          db.get('dailyStats', today).then((existing) => {
+            const nextStat = {
+              date: today,
+              secondsRead: existing?.secondsRead || 0,
+              booksCompleted: (existing?.booksCompleted || 0) + 1,
+            };
+            db.put('dailyStats', nextStat).then(() => {
+              setDailyStats((sPrev) => {
+                const filtered = sPrev.filter((s) => s.date !== today);
+                return [...filtered, nextStat];
+              });
+            });
+          });
+        }
+        return updated;
+      })
+    );
+  }, []);
+
+  // Record 15s reading tick
+  const handleRecordReadingTick = useCallback(async (bookId, seconds) => {
+    setBooks((prev) =>
+      prev.map((b) => {
+        if (b.id !== bookId) return b;
+        const updated = { ...b, readingTimeSeconds: (b.readingTimeSeconds || 0) + seconds };
+        db.put('books', updated).catch(console.error);
+        return updated;
+      })
+    );
+    const today = getTodayKey();
+    const existing = await db.get('dailyStats', today);
+    const nextStat = {
+      date: today,
+      secondsRead: (existing?.secondsRead || 0) + seconds,
+      booksCompleted: existing?.booksCompleted || 0,
+    };
+    await db.put('dailyStats', nextStat);
+    setDailyStats((prev) => [...prev.filter((s) => s.date !== today), nextStat]);
+  }, []);
+
+  // Book Metadata Edit & Delete
+  const handleSaveBookMetadata = async (updatedBook) => {
+    await db.put('books', updatedBook);
+    setBooks((prev) => prev.map((b) => (b.id === updatedBook.id ? updatedBook : b)));
+    setEditingBook(null);
+    showToast('Book details updated');
+  };
+
+  const handleDeleteBook = async (bookId) => {
+    await db.delete('books', bookId);
+    await db.delete('bookFiles', bookId);
+    const bookBms = bookmarks.filter((b) => b.bookId === bookId);
+    const bookHls = highlights.filter((h) => h.bookId === bookId);
+    for (const bm of bookBms) await db.delete('bookmarks', bm.id);
+    for (const hl of bookHls) await db.delete('highlights', hl.id);
+
+    setBooks((prev) => prev.filter((b) => b.id !== bookId));
+    setBookmarks((prev) => prev.filter((b) => b.bookId !== bookId));
+    setHighlights((prev) => prev.filter((h) => h.bookId !== bookId));
+    setDeletingBook(null);
+    showToast('Book removed from library');
+  };
+
+  // Bookmarks & Highlights handlers
+  const handleAddBookmark = useCallback(async (bm) => {
+    await db.put('bookmarks', bm);
+    setBookmarks((prev) => [bm, ...prev]);
+  }, []);
+
+  const handleDeleteBookmark = useCallback(async (id) => {
+    await db.delete('bookmarks', id);
+    setBookmarks((prev) => prev.filter((b) => b.id !== id));
+  }, []);
+
+  const handleAddHighlight = useCallback(async (hl) => {
+    await db.put('highlights', hl);
+    setHighlights((prev) => [hl, ...prev]);
+  }, []);
+
+  const handleUpdateHighlightNote = useCallback(async (id, note) => {
+    setHighlights((prev) =>
+      prev.map((h) => {
+        if (h.id !== id) return h;
+        const updated = { ...h, note };
+        db.put('highlights', updated).catch(console.error);
+        return updated;
+      })
+    );
+  }, []);
+
+  const handleDeleteHighlight = useCallback(async (id) => {
+    await db.delete('highlights', id);
+    setHighlights((prev) => prev.filter((h) => h.id !== id));
+  }, []);
+
+  // Collections CRUD
+  const handleCreateCollection = async (e) => {
+    e.preventDefault();
+    const name = newCollectionName.trim();
+    if (!name) return;
+    const col = { id: generateId('col'), name, createdAt: Date.now() };
+    await db.put('collections', col);
+    setCollections((prev) => [...prev, col]);
+    setNewCollectionName('');
+    showToast(`Created collection "${name}"`);
+  };
+
+  const handleRenameCollection = async (col, newName) => {
+    const trimmed = newName.trim();
+    if (!trimmed) return;
+    const updated = { ...col, name: trimmed };
+    await db.put('collections', updated);
+    setCollections((prev) => prev.map((c) => (c.id === col.id ? updated : c)));
+    setRenamingCollection(null);
+    showToast('Collection renamed');
+  };
+
+  const handleDeleteCollection = async (colId) => {
+    await db.delete('collections', colId);
+    setCollections((prev) => prev.filter((c) => c.id !== colId));
+    // Remove colId from all books without deleting the books
+    const affected = books.filter((b) => (b.collectionIds || []).includes(colId));
+    for (const b of affected) {
+      const updated = { ...b, collectionIds: b.collectionIds.filter((id) => id !== colId) };
+      await db.put('books', updated);
+    }
+    setBooks((prev) =>
+      prev.map((b) => ({
+        ...b,
+        collectionIds: (b.collectionIds || []).filter((id) => id !== colId),
+      }))
+    );
+    if (selectedCollectionId === colId) setSelectedCollectionId(null);
+    showToast('Collection deleted');
+  };
+
+  const handleToggleBookInCollection = async (bookId, colId) => {
+    const target = books.find((b) => b.id === bookId);
+    if (!target) return;
+    const currentIds = target.collectionIds || [];
+    const exists = currentIds.includes(colId);
+    const nextIds = exists ? currentIds.filter((id) => id !== colId) : [...currentIds, colId];
+    const updated = { ...target, collectionIds: nextIds };
+    await db.put('books', updated);
+    setBooks((prev) => prev.map((b) => (b.id === bookId ? updated : b)));
+  };
+
+  // Backup & Restore JSON (Metadata, Notes, Bookmarks, Collections, Settings)
+  const handleExportBackup = () => {
+    const payload = {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      books,
+      collections,
+      bookmarks,
+      highlights,
+      dailyStats,
+      settings,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `my-library-backup-${getTodayKey()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Backup exported as JSON');
+  };
+
+  const handleImportBackup = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const data = JSON.parse(text);
+      if (Array.isArray(data.collections)) {
+        for (const c of data.collections) await db.put('collections', c);
+        setCollections(data.collections);
+      }
+      if (Array.isArray(data.bookmarks)) {
+        for (const bm of data.bookmarks) await db.put('bookmarks', bm);
+        setBookmarks(data.bookmarks);
+      }
+      if (Array.isArray(data.highlights)) {
+        for (const hl of data.highlights) await db.put('highlights', hl);
+        setHighlights(data.highlights);
+      }
+      if (Array.isArray(data.dailyStats)) {
+        for (const s of data.dailyStats) await db.put('dailyStats', s);
+        setDailyStats(data.dailyStats);
+      }
+      if (data.settings) {
+        const merged = { ...DEFAULT_SETTINGS, ...data.settings };
+        await db.put('settings', { key: 'prefs', value: merged });
+        setSettings(merged);
+      }
+      showToast('Backup restored successfully');
+    } catch (err) {
+      showToast('Invalid backup JSON file.', 'error');
+    }
+    if (backupInputRef.current) backupInputRef.current.value = '';
+  };
+
+  // Derived Dashboard & Library Metrics
+  const stats = useMemo(() => {
+    const totalBooks = books.length;
+    const currentlyReading = books.filter((b) => b.status === 'reading').length;
+    const completed = books.filter((b) => b.status === 'completed').length;
+    const totalSeconds = books.reduce((sum, b) => sum + (b.readingTimeSeconds || 0), 0);
+    const streak = computeStreak(dailyStats);
+    return { totalBooks, currentlyReading, completed, totalSeconds, streak };
+  }, [books, dailyStats]);
+
+  const continueReadingBook = useMemo(() => {
+    const opened = books.filter((b) => b.lastOpenedAt).sort((a, b) => b.lastOpenedAt - a.lastOpenedAt);
+    return opened[0] || null;
+  }, [books]);
+
+  const recentlyOpened = useMemo(
+    () => books.filter((b) => b.lastOpenedAt).sort((a, b) => b.lastOpenedAt - a.lastOpenedAt).slice(0, 6),
+    [books]
+  );
+
+  const recentlyAdded = useMemo(
+    () => [...books].sort((a, b) => b.addedAt - a.addedAt).slice(0, 6),
+    [books]
+  );
+
+  // Filtered & sorted Library books
+  const filteredLibraryBooks = useMemo(() => {
+    let list = [...books];
+    if (statusFilter !== 'all') {
+      list = list.filter((b) => b.status === statusFilter);
+    }
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      list = list.filter(
+        (b) => b.title.toLowerCase().includes(q) || b.author.toLowerCase().includes(q)
+      );
+    }
+    list.sort((a, b) => {
+      if (sortBy === 'recent_added') return (b.addedAt || 0) - (a.addedAt || 0);
+      if (sortBy === 'recent_read') return (b.lastOpenedAt || 0) - (a.lastOpenedAt || 0);
+      if (sortBy === 'title') return a.title.localeCompare(b.title);
+      if (sortBy === 'author') return a.author.localeCompare(b.author);
+      return 0;
+    });
+    return list;
+  }, [books, statusFilter, searchQuery, sortBy]);
+
+  // Last 7 days reading activity for subtle dashboard bar summary
+  const last7DaysActivity = useMemo(() => {
+    const days = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date();
+      d.setDate(d.getDate() - i);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const label = d.toLocaleDateString(undefined, { weekday: 'short' });
+      const found = dailyStats.find((s) => s.date === key);
+      days.push({
+        date: key,
+        label,
+        minutes: Math.round((found?.secondsRead || 0) / 60),
+        completed: found?.booksCompleted || 0,
+      });
+    }
+    return days;
+  }, [dailyStats]);
+
+  // App-wide theme styling (respects Light / Sepia / Dark)
+  const isDarkApp = settings.theme === 'dark';
+  const appBg = isDarkApp ? '#121211' : settings.theme === 'sepia' ? '#F7F1E3' : '#FAF9F6';
+  const appSurface = isDarkApp ? '#1B1B19' : settings.theme === 'sepia' ? '#EFE6D2' : '#FFFFFF';
+  const appBorder = isDarkApp ? '#2A2926' : settings.theme === 'sepia' ? '#E0D5BC' : '#EAE8E2';
+  const appText = isDarkApp ? '#E5E2DA' : settings.theme === 'sepia' ? '#362B20' : '#1C1B18';
+  const appMuted = isDarkApp ? '#8F8C84' : settings.theme === 'sepia' ? '#7A6A58' : '#737068';
+
+  // Drag & Drop handlers
+  const handleDragOver = (e) => {
+    e.preventDefault();
+    setIsDraggingOver(true);
+  };
+  const handleDragLeave = (e) => {
+    e.preventDefault();
+    setIsDraggingOver(false);
+  };
+  const handleDrop = (e) => {
+    e.preventDefault();
+    setIsDraggingOver(false);
+    if (e.dataTransfer.files?.length) {
+      handleFileInput(e.dataTransfer.files);
+    }
+  };
+
+  // Render Dedicated Reader if a book is open
+  if (activeBook && activeParsedEpub) {
+    return (
+      <>
+        <EpubReader
+          book={books.find((b) => b.id === activeBook.id) || activeBook}
+          parsedEpub={activeParsedEpub}
+          settings={settings}
+          onUpdateSettings={updateSettings}
+          onUpdateBookProgress={handleUpdateBookProgress}
+          bookmarks={bookmarks}
+          onAddBookmark={handleAddBookmark}
+          onDeleteBookmark={handleDeleteBookmark}
+          highlights={highlights}
+          onAddHighlight={handleAddHighlight}
+          onUpdateHighlightNote={handleUpdateHighlightNote}
+          onDeleteHighlight={handleDeleteHighlight}
+          onRecordReadingTick={handleRecordReadingTick}
+          onClose={() => {
+            setActiveBook(null);
+            setActiveParsedEpub(null);
+          }}
+          showToast={showToast}
+        />
+        {toast && (
+          <div className="fixed bottom-16 left-1/2 z-[60] -translate-x-1/2 rounded-full bg-stone-900 px-4 py-2 text-xs font-medium text-white shadow-lg">
+            {toast.message}
+          </div>
+        )}
+      </>
+    );
+  }
+
+  return (
+    <div
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+      className="min-h-screen flex transition-colors duration-200"
+      style={{
+        backgroundColor: appBg,
+        color: appText,
+        fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
+      }}
+    >
+      {/* Hidden File Inputs */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".epub"
+        multiple
+        onChange={(e) => handleFileInput(e.target.files)}
+        className="hidden"
+      />
+      <input
+        ref={backupInputRef}
+        type="file"
+        accept=".json"
+        onChange={handleImportBackup}
+        className="hidden"
+      />
+
+      {/* Drag & Drop Fullscreen Overlay */}
+      {isDraggingOver && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/50 backdrop-blur-xs">
+          <div className="rounded-2xl border-2 border-dashed border-white/70 bg-stone-900/90 px-10 py-8 text-center text-white">
+            <Upload className="mx-auto h-10 w-10 mb-3 opacity-90" />
+            <p className="text-lg font-medium">Drop your EPUB file here</p>
+            <p className="mt-1 text-xs opacity-70">It will be stored privately in your browser</p>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Sidebar Backdrop */}
+      {mobileMenuOpen && (
+        <div
+          onClick={() => setMobileMenuOpen(false)}
+          className="fixed inset-0 z-40 bg-black/40 lg:hidden"
+        />
+      )}
+
+      {/* COLLAPSIBLE LEFT SIDEBAR */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-40 flex flex-col border-r transition-all duration-200 lg:static ${
+          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
+        } ${settings.sidebarCollapsed ? 'lg:w-16' : 'w-64'}`}
+        style={{ backgroundColor: appSurface, borderColor: appBorder }}
+      >
+        {/* Sidebar Header */}
+        <div className="flex h-16 items-center justify-between px-4 border-b" style={{ borderColor: appBorder }}>
+          {!settings.sidebarCollapsed && (
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-stone-900 text-stone-50">
+                <BookOpen className="h-4 w-4" />
+              </div>
+              <span
+                className="truncate text-base font-semibold tracking-tight"
+                style={{ fontFamily: "'Literata', Georgia, serif" }}
+              >
+                My Library
+              </span>
+            </div>
+          )}
+          <button
+            onClick={() => updateSettings({ sidebarCollapsed: !settings.sidebarCollapsed })}
+            className="hidden lg:flex rounded-lg p-1.5 opacity-60 hover:opacity-100"
+            title={settings.sidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
+          >
+            {settings.sidebarCollapsed ? (
+              <PanelLeftOpen className="h-4 w-4" />
+            ) : (
+              <PanelLeftClose className="h-4 w-4" />
+            )}
+          </button>
+          <button
+            onClick={() => setMobileMenuOpen(false)}
+            className="lg:hidden rounded-lg p-1.5 opacity-60 hover:opacity-100"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Upload Button */}
+        <div className="p-3">
+          <button
+            onClick={() => fileInputRef.current?.click()}
+            disabled={isProcessingUpload}
+            className={`flex w-full items-center justify-center gap-2 rounded-xl bg-stone-900 py-2.5 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50 ${
+              settings.sidebarCollapsed ? 'px-0' : 'px-3'
+            }`}
+            title="Upload EPUB"
+          >
+            <Upload className="h-4 w-4 shrink-0" />
+            {!settings.sidebarCollapsed && (
+              <span>{isProcessingUpload ? 'Importing…' : 'Upload EPUB'}</span>
+            )}
+          </button>
+        </div>
+
+        {/* Primary Navigation */}
+        <nav className="flex-1 overflow-y-auto px-2.5 py-1 space-y-1">
+          {[
+            { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+            { id: 'library', label: 'Library', icon: Library, badge: books.length },
+            { id: 'collections', label: 'Collections', icon: FolderKanban, badge: collections.length },
+            { id: 'settings', label: 'Settings', icon: Settings },
+          ].map((item) => {
+            const Icon = item.icon;
+            const active = activeView === item.id && !selectedCollectionId;
+            return (
+              <button
+                key={item.id}
+                onClick={() => {
+                  setActiveView(item.id);
+                  setSelectedCollectionId(null);
+                  setMobileMenuOpen(false);
+                }}
+                className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-sm transition-colors ${
+                  active ? 'font-medium' : 'opacity-70 hover:opacity-100'
+                }`}
+                style={{ backgroundColor: active ? appBg : 'transparent' }}
+                title={item.label}
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <Icon className="h-4 w-4 shrink-0" />
+                  {!settings.sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                </div>
+                {!settings.sidebarCollapsed && item.badge > 0 && (
+                  <span className="text-xs opacity-60">{item.badge}</span>
+                )}
+              </button>
+            );
+          })}
+
+          {/* Quick List of User Collections */}
+          {!settings.sidebarCollapsed && collections.length > 0 && (
+            <div className="pt-5">
+              <p className="px-3 pb-1.5 text-[11px] font-medium uppercase tracking-wider opacity-50">
+                Your Collections
+              </p>
+              <div className="space-y-0.5">
+                {collections.map((col) => {
+                  const active = activeView === 'collections' && selectedCollectionId === col.id;
+                  const count = books.filter((b) => (b.collectionIds || []).includes(col.id)).length;
+                  return (
+                    <button
+                      key={col.id}
+                      onClick={() => {
+                        setActiveView('collections');
+                        setSelectedCollectionId(col.id);
+                        setMobileMenuOpen(false);
+                      }}
+                      className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs transition-colors ${
+                        active ? 'font-medium' : 'opacity-70 hover:opacity-100'
+                      }`}
+                      style={{ backgroundColor: active ? appBg : 'transparent' }}
+                    >
+                      <span className="truncate">{col.name}</span>
+                      <span className="opacity-50">{count}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </nav>
+
+        {/* Quick Theme Switcher in Sidebar Footer */}
+        {!settings.sidebarCollapsed && (
+          <div className="border-t p-3 flex items-center justify-between" style={{ borderColor: appBorder }}>
+            <span className="text-xs opacity-60">Theme</span>
+            <div className="flex items-center gap-1 rounded-lg p-0.5" style={{ backgroundColor: appBg }}>
+              {[
+                { id: 'light', icon: Sun, label: 'Light' },
+                { id: 'sepia', icon: Coffee, label: 'Sepia' },
+                { id: 'dark', icon: Moon, label: 'Dark' },
+              ].map((t) => {
+                const Icon = t.icon;
+                const active = settings.theme === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    onClick={() => updateSettings({ theme: t.id })}
+                    className={`rounded-md p-1.5 transition-colors ${active ? 'shadow-xs' : 'opacity-50 hover:opacity-90'}`}
+                    style={{ backgroundColor: active ? appSurface : 'transparent' }}
+                    title={t.label}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </aside>
+
+      {/* MAIN CONTENT AREA */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Top Mobile Header */}
+        <header
+          className="flex h-14 items-center justify-between border-b px-4 lg:hidden"
+          style={{ backgroundColor: appSurface, borderColor: appBorder }}
+        >
+          <button onClick={() => setMobileMenuOpen(true)} className="p-1.5">
+            <Menu className="h-5 w-5" />
+          </button>
+          <span
+            className="text-base font-semibold"
+            style={{ fontFamily: "'Literata', Georgia, serif" }}
+          >
+            My Library
+          </span>
+          <button
+            onClick={() => fileInputRef.current?.click()}
+            className="rounded-lg p-1.5 opacity-80"
+            title="Upload EPUB"
+          >
+            <Upload className="h-4 w-4" />
+          </button>
+        </header>
+
+        <main className="flex-1 overflow-y-auto px-5 py-7 sm:px-10 sm:py-10 max-w-6xl w-full mx-auto">
+          {!isLoaded ? (
+            <div className="flex h-64 items-center justify-center text-sm opacity-60">
+              Loading your library…
+            </div>
+          ) : (
+            <>
+              {/* ============================================================
+                  VIEW 1: DASHBOARD
+                 ============================================================ */}
+              {activeView === 'dashboard' && (
+                <div className="space-y-10">
+                  <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                    <div>
+                      <h1
+                        className="text-3xl font-semibold tracking-tight"
+                        style={{ fontFamily: "'Literata', Georgia, serif" }}
+                      >
+                        My Library
+                      </h1>
+                      <p className="mt-1 text-sm" style={{ color: appMuted }}>
+                        Your personal, distraction-free reading workspace.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2.5">
+                      <button
+                        onClick={handleLoadSampleBook}
+                        disabled={isProcessingUpload}
+                        className="flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-medium transition-colors hover:opacity-80"
+                        style={{ borderColor: appBorder, backgroundColor: appSurface }}
+                      >
+                        <Sparkles className="h-3.5 w-3.5" /> Load Sample Book
+                      </button>
+                      <button
+                        onClick={() => fileInputRef.current?.click()}
+                        disabled={isProcessingUpload}
+                        className="flex items-center gap-1.5 rounded-xl bg-stone-900 px-4 py-2 text-xs font-medium text-white hover:opacity-90"
+                      >
+                        <Upload className="h-3.5 w-3.5" /> Upload EPUB
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Subtle Reading Stats Row */}
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                    {[
+                      { label: 'Total Books', value: stats.totalBooks, icon: BookCopy },
+                      { label: 'Reading', value: stats.currentlyReading, icon: BookOpen },
+                      { label: 'Completed', value: stats.completed, icon: CheckCircle2 },
+                      { label: 'Time Read', value: formatDuration(stats.totalSeconds), icon: Clock },
+                      { label: 'Day Streak', value: `${stats.streak}d`, icon: Flame },
+                    ].map((st) => {
+                      const Icon = st.icon;
+                      return (
+                        <div
+                          key={st.label}
+                          className="rounded-2xl border p-4"
+                          style={{ backgroundColor: appSurface, borderColor: appBorder }}
+                        >
+                          <div className="flex items-center justify-between opacity-55">
+                            <span className="text-xs">{st.label}</span>
+                            <Icon className="h-3.5 w-3.5" />
+                          </div>
+                          <p className="mt-2 text-xl font-semibold tracking-tight">{st.value}</p>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Empty State */}
+                  {books.length === 0 ? (
+                    <div
+                      className="rounded-3xl border border-dashed p-12 text-center"
+                      style={{ borderColor: appBorder, backgroundColor: appSurface }}
+                    >
+                      <BookOpen className="mx-auto h-10 w-10 opacity-30 mb-4" />
+                      <h2
+                        className="text-xl font-medium"
+                        style={{ fontFamily: "'Literata', Georgia, serif" }}
+                      >
+                        Your shelf is quiet
+                      </h2>
+                      <p className="mx-auto mt-2 max-w-md text-sm" style={{ color: appMuted }}>
+                        Drop any DRM-free .epub file here, or load our built-in 5-chapter edition of{' '}
+                        <em>Meditations</em> to test the reader immediately.
+                      </p>
+                      <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                        <button
+                          onClick={() => fileInputRef.current?.click()}
+                          className="rounded-xl bg-stone-900 px-5 py-2.5 text-sm font-medium text-white hover:opacity-90"
+                        >
+                          Upload EPUB File
+                        </button>
+                        <button
+                          onClick={handleLoadSampleBook}
+                          className="rounded-xl border px-5 py-2.5 text-sm font-medium hover:opacity-80"
+                          style={{ borderColor: appBorder }}
+                        >
+                          Load Sample Book
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      {/* Continue Reading Featured Section */}
+                      {continueReadingBook && (
+                        <section>
+                          <h2 className="text-xs font-medium uppercase tracking-wider mb-3" style={{ color: appMuted }}>
+                            Continue Reading
+                          </h2>
+                          <div
+                            className="flex flex-col sm:flex-row items-start sm:items-center gap-6 rounded-2xl border p-5 sm:p-6"
+                            style={{ backgroundColor: appSurface, borderColor: appBorder }}
+                          >
+                            <div className="w-24 sm:w-28 shrink-0">
+                              <BookCover book={continueReadingBook} size="md" />
+                            </div>
+                            <div className="flex-1 min-w-0 w-full">
+                              <h3
+                                className="text-xl font-semibold leading-snug"
+                                style={{ fontFamily: "'Literata', Georgia, serif" }}
+                              >
+                                {continueReadingBook.title}
+                              </h3>
+                              <p className="mt-0.5 text-sm" style={{ color: appMuted }}>
+                                {continueReadingBook.author}
+                              </p>
+                              <div className="mt-4 max-w-md">
+                                <div className="flex justify-between text-xs mb-1.5" style={{ color: appMuted }}>
+                                  <span>{continueReadingBook.progress || 0}% complete</span>
+                                  <span>
+                                    ~
+                                    {Math.max(
+                                      1,
+                                      Math.ceil(
+                                        ((continueReadingBook.totalWords || 5000) *
+                                          (1 - (continueReadingBook.progress || 0) / 100)) /
+                                          250
+                                      )
+                                    )}{' '}
+                                    min left
+                                  </span>
+                                </div>
+                                <div className="h-1.5 w-full overflow-hidden rounded-full bg-stone-500/20">
+                                  <div
+                                    className="h-full rounded-full bg-stone-800 dark:bg-stone-300 transition-all"
+                                    style={{ width: `${continueReadingBook.progress || 0}%` }}
+                                  />
+                                </div>
+                              </div>
+                              <div className="mt-5">
+                                <button
+                                  onClick={() => handleOpenBook(continueReadingBook)}
+                                  disabled={openingBookId === continueReadingBook.id}
+                                  className="inline-flex items-center gap-2 rounded-xl bg-stone-900 px-5 py-2.5 text-xs font-medium text-white hover:opacity-90"
+                                >
+                                  <BookOpen className="h-4 w-4" />
+                                  {openingBookId === continueReadingBook.id ? 'Opening…' : 'Resume Reading'}
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        </section>
+                      )}
+
+                      {/* Recently Opened */}
+                      {recentlyOpened.length > 0 && (
+                        <section>
+                          <div className="flex items-center justify-between mb-3">
+                            <h2 className="text-xs font-medium uppercase tracking-wider" style={{ color: appMuted }}>
+                              Recently Opened
+                            </h2>
+                            <button
+                              onClick={() => setActiveView('library')}
+                              className="text-xs hover:underline"
+                              style={{ color: appMuted }}
+                            >
+                              View all
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-4">
+                            {recentlyOpened.map((b) => (
+                              <button
+                                key={b.id}
+                                onClick={() => handleOpenBook(b)}
+                                className="group text-left"
+                              >
+                                <div className="transition-transform duration-200 group-hover:-translate-y-1">
+                                  <BookCover book={b} size="sm" />
+                                </div>
+                                <p className="mt-2 truncate text-xs font-medium">{b.title}</p>
+                                <p className="truncate text-[11px]" style={{ color: appMuted }}>
+                                  {b.progress || 0}%
+                                </p>
+                              </button>
+                            ))}
+                          </div>
+                        </section>
+                      )}
+
+                      {/* Recently Added */}
+                      <section>
+                        <div className="flex items-center justify-between mb-3">
+                          <h2 className="text-xs font-medium uppercase tracking-wider" style={{ color: appMuted }}>
+                            Recently Added
+                          </h2>
+                          <button
+                            onClick={() => setActiveView('library')}
+                            className="text-xs hover:underline"
+                            style={{ color: appMuted }}
+                          >
+                            All books
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-4">
+                          {recentlyAdded.map((b) => (
+                            <button
+                              key={b.id}
+                              onClick={() => handleOpenBook(b)}
+                              className="group text-left"
+                            >
+                              <div className="transition-transform duration-200 group-hover:-translate-y-1">
+                                <BookCover book={b} size="sm" />
+                              </div>
+                              <p className="mt-2 truncate text-xs font-medium">{b.title}</p>
+                              <p className="truncate text-[11px]" style={{ color: appMuted }}>
+                                {b.author}
+                              </p>
+                            </button>
+                          ))}
+                        </div>
+                      </section>
+
+                      {/* Subtle 7-Day Reading Activity & Completions */}
+                      <section
+                        className="rounded-2xl border p-5"
+                        style={{ backgroundColor: appSurface, borderColor: appBorder }}
+                      >
+                        <div className="flex items-center justify-between mb-4">
+                          <h2 className="text-xs font-medium uppercase tracking-wider" style={{ color: appMuted }}>
+                            Reading Activity (Last 7 Days)
+                          </h2>
+                          <span className="text-xs" style={{ color: appMuted }}>
+                            {stats.completed} {stats.completed === 1 ? 'book' : 'books'} completed total
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-7 gap-2 items-end h-24">
+                          {last7DaysActivity.map((day) => {
+                            const maxMins = Math.max(15, ...last7DaysActivity.map((d) => d.minutes));
+                            const heightPct = Math.max(8, Math.round((day.minutes / maxMins) * 100));
+                            return (
+                              <div key={day.date} className="flex flex-col items-center gap-1.5 h-full justify-end">
+                                <div
+                                  className="w-full max-w-[32px] rounded-t-md transition-all"
+                                  style={{
+                                    height: `${heightPct}%`,
+                                    backgroundColor: day.minutes > 0 ? '#57534E' : appBorder,
+                                  }}
+                                  title={`${day.minutes} min read${day.completed ? `, ${day.completed} completed` : ''}`}
+                                />
+                                <span className="text-[10px]" style={{ color: appMuted }}>
+                                  {day.label}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </section>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* ============================================================
+                  VIEW 2: LIBRARY
+                 ============================================================ */}
+              {activeView === 'library' && (
+                <div className="space-y-6">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div>
+                      <h1
+                        className="text-2xl font-semibold tracking-tight"
+                        style={{ fontFamily: "'Literata', Georgia, serif" }}
+                      >
+                        Library
+                      </h1>
+                      <p className="text-xs mt-0.5" style={{ color: appMuted }}>
+                        {books.length} {books.length === 1 ? 'book' : 'books'} stored locally
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={handleLoadSampleBook}
+                        disabled={isProcessingUpload}
+                        className="flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium hover:opacity-80"
+                        style={{ borderColor: appBorder, backgroundColor: appSurface }}
+                      >
+                        <Sparkles className="h-3.5 w-3.5" /> Sample Book
+                      </button>
+                      <button
+                        onClick={() => fileInputRef.current?.click()}
+                        disabled={isProcessingUpload}
+                        className="flex items-center gap-1.5 rounded-xl bg-stone-900 px-4 py-2 text-xs font-medium text-white hover:opacity-90"
+                      >
+                        <Upload className="h-3.5 w-3.5" /> Upload EPUB
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Search, Filter, Sort & View Controls */}
+                  <div className="flex flex-col md:flex-row gap-3">
+                    <div className="relative flex-1">
+                      <Search className="absolute left-3 top-2.5 h-4 w-4 opacity-45" />
+                      <input
+                        type="text"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Search by title or author..."
+                        className="w-full rounded-xl border pl-9 pr-3 py-2 text-sm focus:outline-none"
+                        style={{ backgroundColor: appSurface, borderColor: appBorder, color: appText }}
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={statusFilter}
+                        onChange={(e) => setStatusFilter(e.target.value)}
+                        className="rounded-xl border px-3 py-2 text-xs focus:outline-none"
+                        style={{ backgroundColor: appSurface, borderColor: appBorder, color: appText }}
+                      >
+                        <option value="all">All Status</option>
+                        <option value="not_started">Not Started</option>
+                        <option value="reading">Reading</option>
+                        <option value="completed">Completed</option>
+                      </select>
+                      <select
+                        value={sortBy}
+                        onChange={(e) => setSortBy(e.target.value)}
+                        className="rounded-xl border px-3 py-2 text-xs focus:outline-none"
+                        style={{ backgroundColor: appSurface, borderColor: appBorder, color: appText }}
+                      >
+                        <option value="recent_added">Recently Added</option>
+                        <option value="recent_read">Recently Read</option>
+                        <option value="title">Title (A–Z)</option>
+                        <option value="author">Author (A–Z)</option>
+                      </select>
+                      <div
+                        className="flex items-center rounded-xl border p-0.5"
+                        style={{ backgroundColor: appSurface, borderColor: appBorder }}
+                      >
+                        <button
+                          onClick={() => setLibraryViewMode('grid')}
+                          className={`rounded-lg p-1.5 ${libraryViewMode === 'grid' ? 'bg-stone-500/15' : 'opacity-50'}`}
+                          title="Grid View"
+                        >
+                          <Grid className="h-4 w-4" />
+                        </button>
+                        <button
+                          onClick={() => setLibraryViewMode('list')}
+                          className={`rounded-lg p-1.5 ${libraryViewMode === 'list' ? 'bg-stone-500/15' : 'opacity-50'}`}
+                          title="List View"
+                        >
+                          <List className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Book Grid or List */}
+                  {filteredLibraryBooks.length === 0 ? (
+                    <div
+                      className="rounded-2xl border border-dashed p-12 text-center"
+                      style={{ borderColor: appBorder, backgroundColor: appSurface }}
+                    >
+                      <p className="text-sm" style={{ color: appMuted }}>
+                        {books.length === 0
+                          ? 'No books in your library yet. Drag & drop an .epub file or load the sample book.'
+                          : 'No books match your current search or filter.'}
+                      </p>
+                    </div>
+                  ) : libraryViewMode === 'grid' ? (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-6">
+                      {filteredLibraryBooks.map((book) => (
+                        <div key={book.id} className="group flex flex-col">
+                          <div
+                            onClick={() => handleOpenBook(book)}
+                            className="relative cursor-pointer transition-transform duration-200 group-hover:-translate-y-1"
+                          >
+                            <BookCover book={book} />
+                            {openingBookId === book.id && (
+                              <div className="absolute inset-0 flex items-center justify-center rounded-md bg-black/50 text-xs font-medium text-white">
+                                Opening…
+                              </div>
+                            )}
+                          </div>
+                          <div className="mt-2.5 flex items-start justify-between gap-1">
+                            <div className="min-w-0 flex-1">
+                              <p
+                                onClick={() => handleOpenBook(book)}
+                                className="cursor-pointer truncate text-sm font-medium hover:underline"
+                              >
+                                {book.title}
+                              </p>
+                              <p className="truncate text-xs" style={{ color: appMuted }}>
+                                {book.author}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-0.5 opacity-60 group-hover:opacity-100">
+                              <button
+                                onClick={() => setEditingBook(book)}
+                                className="rounded p-1 hover:bg-stone-500/15"
+                                title="Edit Details"
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                onClick={() => setDeletingBook(book)}
+                                className="rounded p-1 hover:bg-red-500/15 hover:text-red-500"
+                                title="Delete Book"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                          <div className="mt-2 flex items-center gap-2">
+                            <div className="h-1 flex-1 overflow-hidden rounded-full bg-stone-500/20">
+                              <div
+                                className="h-full rounded-full bg-stone-700 dark:bg-stone-300"
+                                style={{ width: `${book.progress || 0}%` }}
+                              />
+                            </div>
+                            <span className="text-[10px]" style={{ color: appMuted }}>
+                              {book.progress || 0}%
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div
+                      className="divide-y rounded-2xl border overflow-hidden"
+                      style={{ backgroundColor: appSurface, borderColor: appBorder }}
+                    >
+                      {filteredLibraryBooks.map((book) => (
+                        <div
+                          key={book.id}
+                          className="flex items-center gap-4 p-3.5 transition-colors hover:bg-stone-500/5"
+                          style={{ borderColor: appBorder }}
+                        >
+                          <div onClick={() => handleOpenBook(book)} className="w-11 shrink-0 cursor-pointer">
+                            <BookCover book={book} size="sm" />
+                          </div>
+                          <div onClick={() => handleOpenBook(book)} className="flex-1 min-w-0 cursor-pointer">
+                            <p className="truncate text-sm font-medium">{book.title}</p>
+                            <p className="truncate text-xs" style={{ color: appMuted }}>
+                              {book.author}
+                            </p>
+                          </div>
+                          <div className="hidden sm:flex items-center gap-3 w-36">
+                            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-stone-500/20">
+                              <div
+                                className="h-full rounded-full bg-stone-700 dark:bg-stone-300"
+                                style={{ width: `${book.progress || 0}%` }}
+                              />
+                            </div>
+                            <span className="text-xs w-8 text-right" style={{ color: appMuted }}>
+                              {book.progress || 0}%
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <button
+                              onClick={() => handleOpenBook(book)}
+                              className="rounded-lg bg-stone-900 px-3 py-1.5 text-xs font-medium text-white hover:opacity-90"
+                            >
+                              Read
+                            </button>
+                            <button
+                              onClick={() => setEditingBook(book)}
+                              className="rounded-lg p-1.5 opacity-60 hover:opacity-100"
+                              title="Edit"
+                            >
+                              <Edit3 className="h-4 w-4" />
+                            </button>
+                            <button
+                              onClick={() => setDeletingBook(book)}
+                              className="rounded-lg p-1.5 opacity-60 hover:opacity-100 hover:text-red-500"
+                              title="Delete"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* ============================================================
+                  VIEW 3: COLLECTIONS / PLAYLISTS
+                 ============================================================ */}
+              {activeView === 'collections' && (
+                <div className="space-y-6">
+                  {selectedCollectionId ? (
+                    (() => {
+                      const activeCol = collections.find((c) => c.id === selectedCollectionId);
+                      if (!activeCol) return null;
+                      const colBooks = books.filter((b) => (b.collectionIds || []).includes(activeCol.id));
+                      return (
+                        <div className="space-y-6">
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                            <div className="flex items-center gap-3">
+                              <button
+                                onClick={() => setSelectedCollectionId(null)}
+                                className="rounded-lg p-1.5 opacity-70 hover:opacity-100"
+                              >
+                                <ArrowLeft className="h-4 w-4" />
+                              </button>
+                              <div>
+                                <h1
+                                  className="text-2xl font-semibold"
+                                  style={{ fontFamily: "'Literata', Georgia, serif" }}
+                                >
+                                  {activeCol.name}
+                                </h1>
+                                <p className="text-xs" style={{ color: appMuted }}>
+                                  {colBooks.length} {colBooks.length === 1 ? 'book' : 'books'}
+                                </p>
+                              </div>
+                            </div>
+                            <button
+                              onClick={() => setAddingBooksToCollection(activeCol)}
+                              className="flex items-center gap-1.5 rounded-xl bg-stone-900 px-4 py-2 text-xs font-medium text-white hover:opacity-90"
+                            >
+                              <Plus className="h-3.5 w-3.5" /> Add Books
+                            </button>
+                          </div>
+
+                          {colBooks.length === 0 ? (
+                            <div
+                              className="rounded-2xl border border-dashed p-12 text-center"
+                              style={{ borderColor: appBorder, backgroundColor: appSurface }}
+                            >
+                              <p className="text-sm" style={{ color: appMuted }}>
+                                This collection is empty. Add books from your library.
+                              </p>
+                            </div>
+                          ) : (
+                            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-6">
+                              {colBooks.map((book) => (
+                                <div key={book.id} className="group flex flex-col">
+                                  <div
+                                    onClick={() => handleOpenBook(book)}
+                                    className="cursor-pointer transition-transform duration-200 group-hover:-translate-y-1"
+                                  >
+                                    <BookCover book={book} />
+                                  </div>
+                                  <div className="mt-2 flex items-start justify-between gap-1">
+                                    <div className="min-w-0">
+                                      <p className="truncate text-sm font-medium">{book.title}</p>
+                                      <p className="truncate text-xs" style={{ color: appMuted }}>
+                                        {book.author}
+                                      </p>
+                                    </div>
+                                    <button
+                                      onClick={() => handleToggleBookInCollection(book.id, activeCol.id)}
+                                      className="rounded p-1 opacity-50 hover:opacity-100 hover:text-red-500"
+                                      title="Remove from collection"
+                                    >
+                                      <X className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()
+                  ) : (
+                    <>
+                      <div>
+                        <h1
+                          className="text-2xl font-semibold tracking-tight"
+                          style={{ fontFamily: "'Literata', Georgia, serif" }}
+                        >
+                          Collections
+                        </h1>
+                        <p className="text-xs mt-0.5" style={{ color: appMuted }}>
+                          Organize your books into reading lists. A book can belong to multiple collections.
+                        </p>
+                      </div>
+
+                      {/* Create Collection Form */}
+                      <form onSubmit={handleCreateCollection} className="flex gap-2 max-w-md">
+                        <input
+                          type="text"
+                          value={newCollectionName}
+                          onChange={(e) => setNewCollectionName(e.target.value)}
+                          placeholder="New collection (e.g., Philosophy, Finance, Fiction)"
+                          className="flex-1 rounded-xl border px-3.5 py-2 text-sm focus:outline-none"
+                          style={{ backgroundColor: appSurface, borderColor: appBorder, color: appText }}
+                        />
+                        <button
+                          type="submit"
+                          className="flex items-center gap-1.5 rounded-xl bg-stone-900 px-4 py-2 text-xs font-medium text-white hover:opacity-90"
+                        >
+                          <FolderPlus className="h-4 w-4" /> Create
+                        </button>
+                      </form>
+
+                      {collections.length === 0 ? (
+                        <div
+                          className="rounded-2xl border border-dashed p-12 text-center"
+                          style={{ borderColor: appBorder, backgroundColor: appSurface }}
+                        >
+                          <p className="text-sm" style={{ color: appMuted }}>
+                            No collections yet. Create one above to start organizing your reading.
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                          {collections.map((col) => {
+                            const colBooks = books.filter((b) => (b.collectionIds || []).includes(col.id));
+                            return (
+                              <div
+                                key={col.id}
+                                className="rounded-2xl border p-5 flex flex-col justify-between transition-colors"
+                                style={{ backgroundColor: appSurface, borderColor: appBorder }}
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <button
+                                    onClick={() => setSelectedCollectionId(col.id)}
+                                    className="text-left flex-1"
+                                  >
+                                    <h3 className="text-base font-semibold hover:underline">{col.name}</h3>
+                                    <p className="text-xs mt-0.5" style={{ color: appMuted }}>
+                                      {colBooks.length} {colBooks.length === 1 ? 'book' : 'books'}
+                                    </p>
+                                  </button>
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      onClick={() => setRenamingCollection({ col, name: col.name })}
+                                      className="rounded-lg p-1.5 opacity-60 hover:opacity-100"
+                                      title="Rename"
+                                    >
+                                      <Edit3 className="h-3.5 w-3.5" />
+                                    </button>
+                                    <button
+                                      onClick={() => handleDeleteCollection(col.id)}
+                                      className="rounded-lg p-1.5 opacity-60 hover:opacity-100 hover:text-red-500"
+                                      title="Delete Collection"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                                <div className="mt-4 flex items-center justify-between">
+                                  <div className="flex -space-x-2">
+                                    {colBooks.slice(0, 4).map((b) => (
+                                      <div key={b.id} className="w-8 rounded overflow-hidden ring-2 ring-white dark:ring-stone-900">
+                                        <BookCover book={b} size="sm" />
+                                      </div>
+                                    ))}
+                                  </div>
+                                  <button
+                                    onClick={() => setAddingBooksToCollection(col)}
+                                    className="text-xs font-medium opacity-70 hover:opacity-100"
+                                  >
+                                    + Add books
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* ============================================================
+                  VIEW 4: SETTINGS
+                 ============================================================ */}
+              {activeView === 'settings' && (
+                <div className="space-y-8 max-w-3xl">
+                  <div>
+                    <h1
+                      className="text-2xl font-semibold tracking-tight"
+                      style={{ fontFamily: "'Literata', Georgia, serif" }}
+                    >
+                      Settings
+                    </h1>
+                    <p className="text-xs mt-0.5" style={{ color: appMuted }}>
+                      All preferences are saved automatically to your browser.
+                    </p>
+                  </div>
+
+                  {/* Section 1: Reading Preferences */}
+                  <section
+                    className="rounded-2xl border p-6 space-y-5"
+                    style={{ backgroundColor: appSurface, borderColor: appBorder }}
+                  >
+                    <h2 className="text-sm font-semibold">Reading Preferences</h2>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="text-xs opacity-70">Default Font Family</label>
+                        <select
+                          value={settings.fontFamily}
+                          onChange={(e) => updateSettings({ fontFamily: e.target.value })}
+                          className="mt-1 w-full rounded-xl border px-3 py-2 text-sm focus:outline-none"
+                          style={{ backgroundColor: appBg, borderColor: appBorder, color: appText }}
+                        >
+                          {FONT_FAMILIES.map((f) => (
+                            <option key={f.id} value={f.id}>
+                              {f.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-xs opacity-70">Navigation Mode</label>
+                        <select
+                          value={settings.navigationMode}
+                          onChange={(e) => updateSettings({ navigationMode: e.target.value })}
+                          className="mt-1 w-full rounded-xl border px-3 py-2 text-sm focus:outline-none"
+                          style={{ backgroundColor: appBg, borderColor: appBorder, color: appText }}
+                        >
+                          <option value="paginated">Paginated (Kindle Style)</option>
+                          <option value="scroll">Continuous Scroll</option>
+                        </select>
+                      </div>
+                      <div>
+                        <div className="flex justify-between text-xs mb-1">
+                          <span className="opacity-70">Font Size</span>
+                          <span>{settings.fontSize}px</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={14}
+                          max={32}
+                          value={settings.fontSize}
+                          onChange={(e) => updateSettings({ fontSize: Number(e.target.value) })}
+                          className="w-full accent-stone-600"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex justify-between text-xs mb-1">
+                          <span className="opacity-70">Line Spacing</span>
+                          <span>{settings.lineHeight.toFixed(2)}</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={1.2}
+                          max={2.2}
+                          step={0.05}
+                          value={settings.lineHeight}
+                          onChange={(e) => updateSettings({ lineHeight: Number(e.target.value) })}
+                          className="w-full accent-stone-600"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex justify-between text-xs mb-1">
+                          <span className="opacity-70">Page Margins</span>
+                          <span>{settings.pageMargin}px</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={16}
+                          max={96}
+                          step={8}
+                          value={settings.pageMargin}
+                          onChange={(e) => updateSettings({ pageMargin: Number(e.target.value) })}
+                          className="w-full accent-stone-600"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex justify-between text-xs mb-1">
+                          <span className="opacity-70">Reading Column Width</span>
+                          <span>{settings.columnWidth}px</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={520}
+                          max={960}
+                          step={20}
+                          value={settings.columnWidth}
+                          onChange={(e) => updateSettings({ columnWidth: Number(e.target.value) })}
+                          className="w-full accent-stone-600"
+                        />
+                      </div>
+                    </div>
+                  </section>
+
+                  {/* Section 2: Appearance */}
+                  <section
+                    className="rounded-2xl border p-6 space-y-4"
+                    style={{ backgroundColor: appSurface, borderColor: appBorder }}
+                  >
+                    <h2 className="text-sm font-semibold">Appearance</h2>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      {['light', 'sepia', 'dark', 'custom'].map((tKey) => {
+                        const t = THEMES[tKey];
+                        const active = settings.theme === tKey;
+                        return (
+                          <button
+                            key={tKey}
+                            onClick={() => updateSettings({ theme: tKey })}
+                            className={`rounded-xl border py-3 text-xs font-medium transition-all ${
+                              active ? 'ring-2 ring-stone-500' : 'opacity-80 hover:opacity-100'
+                            }`}
+                            style={{
+                              backgroundColor: tKey === 'custom' ? settings.customBg : t.bg,
+                              color: tKey === 'custom' ? settings.customText : t.text,
+                              borderColor: t.border,
+                            }}
+                          >
+                            {t.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+
+                  {/* Section 3: Application, Shortcuts & Backup */}
+                  <section
+                    className="rounded-2xl border p-6 space-y-5"
+                    style={{ backgroundColor: appSurface, borderColor: appBorder }}
+                  >
+                    <h2 className="text-sm font-semibold">Application & Data</h2>
+
+                    <label className="flex items-center justify-between cursor-pointer">
+                      <div>
+                        <p className="text-sm font-medium">Auto-save reading position</p>
+                        <p className="text-xs" style={{ color: appMuted }}>
+                          Automatically resume from your exact chapter and page.
+                        </p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={settings.autoSavePosition}
+                        onChange={(e) => updateSettings({ autoSavePosition: e.target.checked })}
+                        className="h-4 w-4 accent-stone-800"
+                      />
+                    </label>
+
+                    <div className="border-t pt-4" style={{ borderColor: appBorder }}>
+                      <p className="text-xs font-medium uppercase tracking-wider mb-2" style={{ color: appMuted }}>
+                        Keyboard Shortcuts (In Reader)
+                      </p>
+                      <div className="grid grid-cols-2 gap-2 text-xs">
+                        <div className="flex justify-between rounded-lg px-3 py-2" style={{ backgroundColor: appBg }}>
+                          <span>Next Page / Chapter</span>
+                          <kbd className="font-mono opacity-70">→ / PgDn</kbd>
+                        </div>
+                        <div className="flex justify-between rounded-lg px-3 py-2" style={{ backgroundColor: appBg }}>
+                          <span>Previous Page / Chapter</span>
+                          <kbd className="font-mono opacity-70">← / PgUp</kbd>
+                        </div>
+                        <div className="flex justify-between rounded-lg px-3 py-2" style={{ backgroundColor: appBg }}>
+                          <span>Close Panels</span>
+                          <kbd className="font-mono opacity-70">Esc</kbd>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="border-t pt-4 flex flex-wrap items-center gap-3" style={{ borderColor: appBorder }}>
+                      <button
+                        onClick={handleExportBackup}
+                        className="flex items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-medium hover:opacity-80"
+                        style={{ borderColor: appBorder }}
+                      >
+                        <Download className="h-3.5 w-3.5" /> Export Backup (JSON)
+                      </button>
+                      <button
+                        onClick={() => backupInputRef.current?.click()}
+                        className="flex items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-medium hover:opacity-80"
+                        style={{ borderColor: appBorder }}
+                      >
+                        <Upload className="h-3.5 w-3.5" /> Restore Backup
+                      </button>
+                      <button
+                        onClick={() => {
+                          updateSettings(DEFAULT_SETTINGS);
+                          showToast('Preferences reset to defaults');
+                        }}
+                        className="flex items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-medium text-red-600 hover:bg-red-500/10"
+                        style={{ borderColor: appBorder }}
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" /> Reset Preferences
+                      </button>
+                    </div>
+                  </section>
+                </div>
+              )}
+            </>
+          )}
+        </main>
+      </div>
+
+      {/* ====================================================================
+          MODALS (Edit Book, Delete Confirm, Duplicate Prompt, Rename/Add Col)
+         ==================================================================== */}
+
+      {/* Edit Book Metadata Modal */}
+      {editingBook && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div
+            className="w-full max-w-md rounded-2xl border p-6 shadow-xl space-y-4"
+            style={{ backgroundColor: appSurface, borderColor: appBorder }}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold">Edit Book Details</h3>
+              <button onClick={() => setEditingBook(null)} className="opacity-60 hover:opacity-100">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="text-xs opacity-70">Title</label>
+                <input
+                  type="text"
+                  value={editingBook.title}
+                  onChange={(e) => setEditingBook({ ...editingBook, title: e.target.value })}
+                  className="mt-1 w-full rounded-xl border px-3 py-2 text-sm focus:outline-none"
+                  style={{ backgroundColor: appBg, borderColor: appBorder, color: appText }}
+                />
+              </div>
+              <div>
+                <label className="text-xs opacity-70">Author</label>
+                <input
+                  type="text"
+                  value={editingBook.author}
+                  onChange={(e) => setEditingBook({ ...editingBook, author: e.target.value })}
+                  className="mt-1 w-full rounded-xl border px-3 py-2 text-sm focus:outline-none"
+                  style={{ backgroundColor: appBg, borderColor: appBorder, color: appText }}
+                />
+              </div>
+              <div>
+                <label className="text-xs opacity-70">Reading Status</label>
+                <select
+                  value={editingBook.status}
+                  onChange={(e) => setEditingBook({ ...editingBook, status: e.target.value })}
+                  className="mt-1 w-full rounded-xl border px-3 py-2 text-sm focus:outline-none"
+                  style={{ backgroundColor: appBg, borderColor: appBorder, color: appText }}
+                >
+                  <option value="not_started">Not Started</option>
+                  <option value="reading">Reading</option>
+                  <option value="completed">Completed</option>
+                </select>
+              </div>
+              {collections.length > 0 && (
+                <div>
+                  <label className="text-xs opacity-70">Collections</label>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {collections.map((col) => {
+                      const active = (editingBook.collectionIds || []).includes(col.id);
+                      return (
+                        <button
+                          key={col.id}
+                          type="button"
+                          onClick={() => {
+                            const ids = editingBook.collectionIds || [];
+                            setEditingBook({
+                              ...editingBook,
+                              collectionIds: active ? ids.filter((id) => id !== col.id) : [...ids, col.id],
+                            });
+                          }}
+                          className={`rounded-full border px-3 py-1 text-xs transition-colors ${
+                            active ? 'bg-stone-900 text-white border-stone-900' : 'opacity-70'
+                          }`}
+                          style={!active ? { borderColor: appBorder } : undefined}
+                        >
+                          {col.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                onClick={() => setEditingBook(null)}
+                className="rounded-xl px-4 py-2 text-xs font-medium opacity-70 hover:opacity-100"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => handleSaveBookMetadata(editingBook)}
+                className="rounded-xl bg-stone-900 px-4 py-2 text-xs font-medium text-white hover:opacity-90"
+              >
+                Save Changes
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Book Confirmation Modal */}
+      {deletingBook && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div
+            className="w-full max-w-sm rounded-2xl border p-6 shadow-xl space-y-4"
+            style={{ backgroundColor: appSurface, borderColor: appBorder }}
+          >
+            <h3 className="text-base font-semibold">Remove Book?</h3>
+            <p className="text-xs leading-relaxed" style={{ color: appMuted }}>
+              This will permanently remove <strong>{deletingBook.title}</strong> along with its bookmarks and highlights from your local library.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setDeletingBook(null)}
+                className="rounded-xl px-4 py-2 text-xs font-medium opacity-70 hover:opacity-100"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => handleDeleteBook(deletingBook.id)}
+                className="rounded-xl bg-red-600 px-4 py-2 text-xs font-medium text-white hover:bg-red-700"
+              >
+                Remove
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Duplicate EPUB Detection Modal */}
+      {duplicatePrompt && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div
+            className="w-full max-w-sm rounded-2xl border p-6 shadow-xl space-y-4"
+            style={{ backgroundColor: appSurface, borderColor: appBorder }}
+          >
+            <div className="flex items-center gap-2 text-amber-600">
+              <AlertCircle className="h-5 w-5" />
+              <h3 className="text-base font-semibold">Duplicate Book Detected</h3>
+            </div>
+            <p className="text-xs leading-relaxed" style={{ color: appMuted }}>
+              <strong>"{duplicatePrompt.existingBook.title}"</strong> is already in your library. Would you like to add a second copy anyway?
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setDuplicatePrompt(null)}
+                className="rounded-xl px-4 py-2 text-xs font-medium opacity-70 hover:opacity-100"
+              >
+                Skip
+              </button>
+              <button
+                onClick={() => {
+                  const { arrayBuffer, fileName } = duplicatePrompt;
+                  setDuplicatePrompt(null);
+                  ingestEpubBuffer(arrayBuffer, fileName, true);
+                }}
+                className="rounded-xl bg-stone-900 px-4 py-2 text-xs font-medium text-white hover:opacity-90"
+              >
+                Add Copy
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Rename Collection Modal */}
+      {renamingCollection && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div
+            className="w-full max-w-sm rounded-2xl border p-6 shadow-xl space-y-4"
+            style={{ backgroundColor: appSurface, borderColor: appBorder }}
+          >
+            <h3 className="text-base font-semibold">Rename Collection</h3>
+            <input
+              type="text"
+              value={renamingCollection.name}
+              onChange={(e) => setRenamingCollection({ ...renamingCollection, name: e.target.value })}
+              className="w-full rounded-xl border px-3 py-2 text-sm focus:outline-none"
+              style={{ backgroundColor: appBg, borderColor: appBorder, color: appText }}
+              autoFocus
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setRenamingCollection(null)}
+                className="rounded-xl px-4 py-2 text-xs font-medium opacity-70"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => handleRenameCollection(renamingCollection.col, renamingCollection.name)}
+                className="rounded-xl bg-stone-900 px-4 py-2 text-xs font-medium text-white"
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add Books to Collection Picker Modal */}
+      {addingBooksToCollection && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div
+            className="w-full max-w-md max-h-[80vh] flex flex-col rounded-2xl border p-6 shadow-xl"
+            style={{ backgroundColor: appSurface, borderColor: appBorder }}
+          >
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-base font-semibold">Add Books to "{addingBooksToCollection.name}"</h3>
+              <button onClick={() => setAddingBooksToCollection(null)} className="opacity-60 hover:opacity-100">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto space-y-2">
+              {books.length === 0 ? (
+                <p className="text-xs opacity-60 py-6 text-center">Your library has no books yet.</p>
+              ) : (
+                books.map((book) => {
+                  const inCol = (book.collectionIds || []).includes(addingBooksToCollection.id);
+                  return (
+                    <button
+                      key={book.id}
+                      onClick={() => handleToggleBookInCollection(book.id, addingBooksToCollection.id)}
+                      className="flex w-full items-center justify-between rounded-xl border p-3 text-left transition-colors"
+                      style={{ borderColor: appBorder, backgroundColor: inCol ? appBg : 'transparent' }}
+                    >
+                      <div className="min-w-0 pr-3">
+                        <p className="truncate text-sm font-medium">{book.title}</p>
+                        <p className="truncate text-xs" style={{ color: appMuted }}>
+                          {book.author}
+                        </p>
+                      </div>
+                      <div
+                        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
+                          inCol ? 'bg-stone-900 border-stone-900 text-white' : ''
+                        }`}
+                        style={!inCol ? { borderColor: appBorder } : undefined}
+                      >
+                        {inCol && <Check className="h-3.5 w-3.5" />}
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+            <div className="mt-4 flex justify-end">
+              <button
+                onClick={() => setAddingBooksToCollection(null)}
+                className="rounded-xl bg-stone-900 px-4 py-2 text-xs font-medium text-white"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Toast Notification */}
+      {toast && (
+        <div
+          className={`fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-full px-4 py-2.5 text-xs font-medium text-white shadow-lg ${
+            toast.type === 'error' ? 'bg-red-600' : 'bg-stone-900'
+          }`}
+        >
+          {toast.type === 'error' ? <AlertCircle className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5" />}
+          {toast.message}
+        </div>
+      )}
+    </div>
+  );
+}
